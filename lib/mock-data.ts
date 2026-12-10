@@ -104,6 +104,8 @@ export interface Profile {
   league: 'Bronze' | 'Silver' | 'Gold' | 'Emerald' | 'Diamond';
   joined_date: string;
   badges: Badge[];
+  /** Nutrient keys the user chose to see (see lib/nutrition/nutrients.ts). Missing = the default core set. */
+  tracked_nutrients?: string[];
 }
 
 export interface Goal {

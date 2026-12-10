@@ -10,6 +10,8 @@ import { fireConfetti } from '@/components/effects/Confetti';
 import { DataLayer } from '@/lib/data-layer';
 import type { Goal, RxSuggestion, Meal } from '@/lib/mock-data';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { getPresentNutrients } from '@/lib/nutrition/nutrients';
+import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -22,6 +24,7 @@ import {
 
 export default function PrescriptionPage() {
   const { t, language } = useTranslation();
+  const trackedNutrients = useTrackedNutrients();
   const [goals, setGoals] = useState<Goal[]>([]);
   const [rxSuggestions, setRxSuggestions] = useState<RxSuggestion[]>([]);
   const [meals, setMeals] = useState<Meal[]>([]);
@@ -57,7 +60,10 @@ export default function PrescriptionPage() {
     fireConfetti({ particleCount: 15 });
   };
 
-  const consumedSodium = meals.reduce((sum, m) => sum + m.sodium_mg, 0);
+  // Sodium actually eaten today: only today's meals, and only once their intake is confirmed.
+  const consumedSodium = DataLayer.filterMealsByDate(meals, new Date())
+    .filter((m) => m.status !== 'pending_intake')
+    .reduce((sum, m) => sum + m.sodium_mg, 0);
 
   const checklistItems = [
     {
@@ -375,10 +381,13 @@ export default function PrescriptionPage() {
               </div>
 
               <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2 font-semibold text-stone-700">
-                  <span>{dish.calories} {t.common.calories}</span>
-                  <span>•</span>
-                  <span className="text-emerald-700">Na {dish.sodium_mg} {t.common.mg}</span>
+                {/* Only the nutrients this user tracks */}
+                <div className="flex flex-wrap items-center gap-1.5 font-semibold text-stone-700">
+                  {getPresentNutrients(dish, { language, context: 'report', includeZero: true, keys: trackedNutrients }).map((n) => (
+                    <span key={n.def.key} className={`px-1.5 py-0.5 rounded-md border text-[11px] ${n.def.badgeClass}`}>
+                      {n.def.key === 'calories' ? `${n.value} ${t.common.calories}` : `${n.label} ${n.value} ${n.unit}`}
+                    </span>
+                  ))}
                 </div>
 
                 <span className="text-emerald-600 font-bold flex items-center gap-0.5 group-hover:translate-x-1 transition-transform">

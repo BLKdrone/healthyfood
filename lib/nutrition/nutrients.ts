@@ -20,6 +20,12 @@ export interface NutrientDefinition {
   showInFoodBadges: boolean;
   /** Whether to include in the Meal Result Report summary grid */
   showInReport: boolean;
+  /**
+   * Core nutrients have always been estimated, so a missing value means 0.
+   * Non-core nutrients were added later: a missing value means "not estimated"
+   * (e.g. meals scanned before they existed) and is hidden instead of shown as 0.
+   */
+  core?: boolean;
 }
 
 /**
@@ -42,6 +48,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
     showInBubbleTag: false,
     showInFoodBadges: true,
     showInReport: true,
+    core: true,
   },
   {
     key: 'protein_g',
@@ -56,6 +63,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
     showInBubbleTag: true,
     showInFoodBadges: true,
     showInReport: true,
+    core: true,
   },
   {
     key: 'carbs_g',
@@ -70,6 +78,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
     showInBubbleTag: true,
     showInFoodBadges: true,
     showInReport: true,
+    core: true,
   },
   {
     key: 'sodium_mg',
@@ -84,8 +93,104 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
     showInBubbleTag: true,
     showInFoodBadges: true,
     showInReport: true,
+    core: true,
+  },
+  // Optional nutrients a user can choose to track (Profile > Nutrients I track).
+  {
+    key: 'fat_g',
+    labelEn: 'Fat',
+    labelTh: 'ไขมัน',
+    unitEn: 'g',
+    unitTh: 'g',
+    badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
+    tagClass: 'bg-rose-100/90 text-rose-900',
+    presenceThreshold: 1,
+    bubbleTagThreshold: 3,
+    showInBubbleTag: true,
+    showInFoodBadges: true,
+    showInReport: true,
+  },
+  {
+    key: 'saturated_fat_g',
+    labelEn: 'Saturated fat',
+    labelTh: 'ไขมันอิ่มตัว',
+    unitEn: 'g',
+    unitTh: 'g',
+    badgeClass: 'bg-red-50 text-red-800 border-red-200',
+    tagClass: 'bg-red-100/90 text-red-900',
+    presenceThreshold: 1,
+    bubbleTagThreshold: 3,
+    showInBubbleTag: false,
+    showInFoodBadges: true,
+    showInReport: true,
+  },
+  {
+    key: 'sugar_g',
+    labelEn: 'Sugar',
+    labelTh: 'น้ำตาล',
+    unitEn: 'g',
+    unitTh: 'g',
+    badgeClass: 'bg-pink-50 text-pink-800 border-pink-200',
+    tagClass: 'bg-pink-100/90 text-pink-900',
+    presenceThreshold: 1,
+    bubbleTagThreshold: 3,
+    showInBubbleTag: true,
+    showInFoodBadges: true,
+    showInReport: true,
+  },
+  {
+    key: 'fiber_g',
+    labelEn: 'Fiber',
+    labelTh: 'ใยอาหาร',
+    unitEn: 'g',
+    unitTh: 'g',
+    badgeClass: 'bg-lime-50 text-lime-800 border-lime-200',
+    tagClass: 'bg-lime-100/90 text-lime-900',
+    presenceThreshold: 1,
+    bubbleTagThreshold: 2,
+    showInBubbleTag: true,
+    showInFoodBadges: true,
+    showInReport: true,
+  },
+  {
+    key: 'cholesterol_mg',
+    labelEn: 'Cholesterol',
+    labelTh: 'คอเลสเตอรอล',
+    unitEn: 'mg',
+    unitTh: 'mg',
+    badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
+    tagClass: 'bg-purple-100/90 text-purple-900',
+    presenceThreshold: 1,
+    bubbleTagThreshold: 20,
+    showInBubbleTag: false,
+    showInFoodBadges: true,
+    showInReport: true,
+  },
+  {
+    key: 'potassium_mg',
+    labelEn: 'Potassium',
+    labelTh: 'โพแทสเซียม',
+    unitEn: 'mg',
+    unitTh: 'mg',
+    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    tagClass: 'bg-indigo-100/90 text-indigo-900',
+    presenceThreshold: 1,
+    bubbleTagThreshold: 50,
+    showInBubbleTag: false,
+    showInFoodBadges: true,
+    showInReport: true,
   },
 ];
+
+/** Nutrients every account tracks until the user changes it. Calories is always tracked. */
+export const DEFAULT_TRACKED_NUTRIENT_KEYS: string[] = TRACKED_NUTRIENTS.filter((d) => d.core).map((d) => d.key);
+
+/** Cleans a saved tracked-nutrient list: drops unknown keys, always includes calories, keeps registry order. */
+export function normalizeTrackedKeys(keys: readonly string[] | null | undefined): string[] {
+  const chosen = new Set(keys && keys.length > 0 ? keys : DEFAULT_TRACKED_NUTRIENT_KEYS);
+  chosen.add('calories');
+  return TRACKED_NUTRIENTS.filter((d) => chosen.has(d.key)).map((d) => d.key);
+}
 
 export interface NutrientSource {
   calories?: number;
@@ -112,7 +217,8 @@ export function extractNutrientMap(source?: NutrientSource | null): Record<strin
     const directVal = (source as Record<string, unknown>)[def.key];
     if (typeof directVal === 'number' && Number.isFinite(directVal)) {
       result[def.key] = Math.max(0, Math.round(directVal));
-    } else if (result[def.key] === undefined) {
+    } else if (result[def.key] === undefined && def.core) {
+      // Only core nutrients default to 0; a missing optional nutrient stays "not estimated".
       result[def.key] = 0;
     }
   }
@@ -135,7 +241,7 @@ export function scaleNutrientMap(source: NutrientSource | null | undefined, fact
 export function sumNutrientMaps(items: Array<NutrientSource | null | undefined>): Record<string, number> {
   const totals: Record<string, number> = {};
   for (const def of TRACKED_NUTRIENTS) {
-    totals[def.key] = 0;
+    if (def.core) totals[def.key] = 0;
   }
 
   for (const item of items) {
@@ -165,16 +271,23 @@ export function getPresentNutrients(
     language?: Language;
     context?: 'bubbleTag' | 'foodBadge' | 'report';
     includeZero?: boolean;
+    /** Only return these nutrient keys (the user's tracked list). Omit to allow all. */
+    keys?: readonly string[];
   } = {}
 ): PresentNutrient[] {
-  const { language = 'en', context = 'foodBadge', includeZero = false } = options;
+  const { language = 'en', context = 'foodBadge', includeZero = false, keys } = options;
   const map = extractNutrientMap(source);
+  const allowed = keys ? new Set(keys) : null;
+  const isAllowed = (def: NutrientDefinition) => !allowed || allowed.has(def.key);
 
   const items: PresentNutrient[] = [];
   for (const def of TRACKED_NUTRIENTS) {
+    if (!isAllowed(def)) continue;
     if (context === 'bubbleTag' && !def.showInBubbleTag) continue;
     if (context === 'foodBadge' && !def.showInFoodBadges) continue;
     if (context === 'report' && !def.showInReport) continue;
+    // A nutrient that was never estimated for this food is hidden, never shown as 0.
+    if (map[def.key] === undefined) continue;
 
     const value = map[def.key] ?? 0;
     const threshold = context === 'bubbleTag' ? def.bubbleTagThreshold : def.presenceThreshold;
@@ -191,7 +304,7 @@ export function getPresentNutrients(
   // Fallback for bubble tags if every tag fell below bubbleTagThreshold
   if (context === 'bubbleTag' && items.length === 0) {
     for (const def of TRACKED_NUTRIENTS) {
-      if (!def.showInBubbleTag) continue;
+      if (!isAllowed(def) || !def.showInBubbleTag) continue;
       const value = map[def.key] ?? 0;
       if (value > 0) {
         items.push({

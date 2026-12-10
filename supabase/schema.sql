@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   league TEXT NOT NULL DEFAULT 'Bronze',
   avatar_mascot TEXT NOT NULL DEFAULT 'happy',
   badges JSONB,
+  tracked_nutrients TEXT[] NOT NULL DEFAULT ARRAY['calories', 'protein_g', 'carbs_g', 'sodium_mg'],
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

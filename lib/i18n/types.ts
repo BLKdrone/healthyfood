@@ -243,6 +243,9 @@ export interface TranslationDictionary {
     switchDemoProfile: string;
     cloudAuthTitle: string;
     cloudAuthDesc: string;
+    trackedNutrientsTitle: string;
+    trackedNutrientsDesc: string;
+    trackedNutrientsAlwaysOn: string;
     emailLabel: string;
     passwordLabel: string;
     signInBtn: string;

@@ -14,7 +14,8 @@ import { formatDateKey } from '@/components/calendar/MealPlannerCalendar';
 import { DataLayer } from '@/lib/data-layer';
 import type { Meal, DailyTargets, Profile } from '@/lib/mock-data';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
-import { getPresentNutrients, sumNutrientMaps } from '@/lib/nutrition/nutrients';
+import { extractNutrientMap, sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
+import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
 import {
   Flame,
   Award,
@@ -54,6 +55,7 @@ function formatDisplayDate(date: Date, lang: string): string {
 
 function HomePageContent() {
   const { t, language } = useTranslation();
+  const trackedNutrients = useTrackedNutrients();
   const searchParams = useSearchParams();
   const dateParam = searchParams.get('date');
   const celebrateParam = searchParams.get('celebrate');
@@ -193,14 +195,20 @@ function HomePageContent() {
   const totalCarbs = confirmedNutrients.carbs_g ?? 0;
   const totalProtein = confirmedNutrients.protein_g ?? 0;
 
-  const extraDailyNutrients = useMemo(
-    () =>
-      getPresentNutrients(
-        { nutrients: confirmedNutrients },
-        { language, context: 'report', includeZero: false }
-      ).filter((n) => !['calories', 'sodium_mg', 'carbs_g', 'protein_g'].includes(n.def.key)),
-    [confirmedNutrients, language]
-  );
+  // Tracked optional nutrients (fat, sugar, ...): confirmed total plus an estimate for meals not yet confirmed.
+  // They have no daily limit yet, so they show as rows instead of bars.
+  const extraDailyNutrients = useMemo(() => {
+    const pendingTotals = sumNutrientMaps(
+      pendingMeals.map((m) => ({ nutrients: extractNutrientMap({ nutrients: m.estimated_nutrients ?? m.nutrients }) }))
+    );
+    return TRACKED_NUTRIENTS.filter((def) => !def.core && trackedNutrients.includes(def.key)).map((def) => ({
+      def,
+      label: language === 'th' ? def.labelTh : def.labelEn,
+      unit: language === 'th' ? def.unitTh : def.unitEn,
+      confirmed: confirmedNutrients[def.key],
+      pending: pendingTotals[def.key] ?? 0,
+    }));
+  }, [confirmedNutrients, pendingMeals, language, trackedNutrients]);
 
   // Pending estimated intake
   const pendingCalories = pendingMeals.reduce((sum, m) => sum + (m.estimated_calories || m.calories), 0);
@@ -474,37 +482,50 @@ function HomePageContent() {
 
             {/* Mini Nutrient Indicator Bars */}
             <div className="w-full space-y-3.5 mt-4 pt-4 border-t border-stone-100 text-left">
-              <ProgressBar
-                label={t.home.sodiumTitle}
-                current={totalSodium}
-                max={sodiumLimit}
-                unit="mg"
-                autoStatusColor
-              />
-              <ProgressBar
-                label={t.home.carbsTitle}
-                current={totalCarbs}
-                max={carbsLimit}
-                unit="g"
-                autoStatusColor
-              />
-              <ProgressBar
-                label={t.home.proteinTitle}
-                current={totalProtein}
-                max={proteinTarget}
-                unit="g"
-                autoStatusColor={false}
-                color="softblue"
-              />
+              {trackedNutrients.includes('sodium_mg') && (
+                <ProgressBar
+                  label={t.home.sodiumTitle}
+                  current={totalSodium}
+                  max={sodiumLimit}
+                  unit="mg"
+                  autoStatusColor
+                />
+              )}
+              {trackedNutrients.includes('carbs_g') && (
+                <ProgressBar
+                  label={t.home.carbsTitle}
+                  current={totalCarbs}
+                  max={carbsLimit}
+                  unit="g"
+                  autoStatusColor
+                />
+              )}
+              {trackedNutrients.includes('protein_g') && (
+                <ProgressBar
+                  label={t.home.proteinTitle}
+                  current={totalProtein}
+                  max={proteinTarget}
+                  unit="g"
+                  autoStatusColor={false}
+                  color="softblue"
+                />
+              )}
               {extraDailyNutrients.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-stone-100">
+                <div className="space-y-2 pt-2 border-t border-stone-100">
                   {extraDailyNutrients.map((n) => (
-                    <span
-                      key={n.def.key}
-                      className={`text-xs font-bold px-2.5 py-1 rounded-xl border ${n.def.badgeClass}`}
-                    >
-                      {n.label}: {n.value}{n.unit}
-                    </span>
+                    <div key={n.def.key} className="flex items-center justify-between gap-2 text-xs">
+                      <span className={`font-bold px-2.5 py-0.5 rounded-lg border ${n.def.badgeClass}`}>
+                        {n.label}
+                      </span>
+                      <span className="flex items-center gap-1.5 font-black text-stone-900">
+                        {n.confirmed !== undefined ? `${n.confirmed} ${n.unit}` : '—'}
+                        {n.pending > 0 && (
+                          <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100/90 px-1.5 py-0.5 rounded-full border border-amber-300">
+                            +{n.pending} {n.unit} {t.home.pendingEstShort}
+                          </span>
+                        )}
+                      </span>
+                    </div>
                   ))}
                 </div>
               )}

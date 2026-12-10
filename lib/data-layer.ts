@@ -202,6 +202,7 @@ export const DataLayer = {
             ? new Date(data.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
             : '',
           badges: Array.isArray(data.badges) && data.badges.length > 0 ? data.badges : LOCKED_BADGES,
+          tracked_nutrients: Array.isArray(data.tracked_nutrients) ? data.tracked_nutrients : undefined,
         };
       }
     }
@@ -681,6 +682,7 @@ export const DataLayer = {
           level_name: updated.level_name,
           league: updated.league,
           badges: updated.badges,
+          ...(updated.tracked_nutrients ? { tracked_nutrients: updated.tracked_nutrients } : {}),
           updated_at: new Date().toISOString(),
         })
         .eq('id', cloud.user.id);

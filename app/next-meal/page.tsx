@@ -12,6 +12,8 @@ import { MealPlannerCalendar, formatDateKey } from '@/components/calendar/MealPl
 import { DataLayer } from '@/lib/data-layer';
 import type { NextMealOption, Meal } from '@/lib/mock-data';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { extractNutrientMap, getPresentNutrients, sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
+import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
 import {
   Sparkles,
   CheckCircle2,
@@ -24,6 +26,7 @@ import {
 export default function NextMealPage() {
   const router = useRouter();
   const { t, language } = useTranslation();
+  const trackedNutrients = useTrackedNutrients();
   const [options, setOptions] = useState<NextMealOption[]>([]);
   const [selectedId, setSelectedId] = useState<string>('opt-low-sodium');
   const [isChosenModalOpen, setIsChosenModalOpen] = useState<boolean>(false);
@@ -76,6 +79,19 @@ export default function NextMealPage() {
   const consumedSodium = confirmedDayMeals.reduce((sum, m) => sum + m.sodium_mg, 0);
   const consumedCarbs = confirmedDayMeals.reduce((sum, m) => sum + m.carbs_g, 0);
   const consumedProtein = confirmedDayMeals.reduce((sum, m) => sum + m.protein_g, 0);
+
+  // Tracked optional nutrients (fat, sugar, ...): no limits yet, so show today's total and the total with this meal.
+  const extraNutrientRows = useMemo(() => {
+    const consumed = sumNutrientMaps(confirmedDayMeals);
+    const optionMap = selectedOption ? extractNutrientMap(selectedOption) : {};
+    return TRACKED_NUTRIENTS.filter((def) => !def.core && trackedNutrients.includes(def.key)).map((def) => ({
+      def,
+      label: language === 'th' ? def.labelTh : def.labelEn,
+      unit: language === 'th' ? def.unitTh : def.unitEn,
+      consumed: consumed[def.key] ?? 0,
+      withMeal: (consumed[def.key] ?? 0) + (optionMap[def.key] ?? 0),
+    }));
+  }, [confirmedDayMeals, selectedOption, trackedNutrients, language]);
 
   // Baseline remaining before this meal
   const baselineRemaining = {
@@ -148,6 +164,9 @@ export default function NextMealPage() {
       estimated_sodium_mg: selectedOption.sodium_mg,
       estimated_carbs_g: selectedOption.carbs_g,
       estimated_protein_g: selectedOption.protein_g,
+      // Save every nutrient of the dish (including fat, sugar, fiber, ...)
+      nutrients: extractNutrientMap(selectedOption),
+      estimated_nutrients: extractNutrientMap(selectedOption),
     });
 
     setMeals((prev) => [newLogged, ...prev]);
@@ -267,6 +286,7 @@ export default function NextMealPage() {
           </div>
 
           {/* Sodium */}
+          {trackedNutrients.includes('sodium_mg') && (
           <div className="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/70 space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-emerald-950">{t.home.sodiumTitle}</span>
@@ -287,8 +307,10 @@ export default function NextMealPage() {
               {t.nextMeal.sodiumRxLimit} {dailyBudget.sodium} {t.common.mg}
             </span>
           </div>
+          )}
 
           {/* Carbs */}
+          {trackedNutrients.includes('carbs_g') && (
           <div className="p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200/70 space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-amber-950">{t.home.carbsTitle}</span>
@@ -309,8 +331,10 @@ export default function NextMealPage() {
               {t.nextMeal.carbsCap} {dailyBudget.carbs} {t.common.grams}
             </span>
           </div>
+          )}
 
           {/* Protein */}
+          {trackedNutrients.includes('protein_g') && (
           <div className="p-3.5 rounded-2xl bg-sky-50/60 border border-sky-200/70 space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-sky-950">{t.home.proteinTitle}</span>
@@ -332,6 +356,22 @@ export default function NextMealPage() {
               {t.nextMeal.proteinGoal} {dailyBudget.protein} {t.common.grams}
             </span>
           </div>
+          )}
+
+          {/* Tracked optional nutrients (no limits yet) */}
+          {extraNutrientRows.map((n) => (
+            <div key={n.def.key} className="p-3.5 rounded-2xl bg-stone-50/80 border border-stone-200/70 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className={`font-bold px-2 py-0.5 rounded-lg border ${n.def.badgeClass}`}>{n.label}</span>
+                <span className="font-bold text-stone-900">
+                  {n.withMeal} {n.unit}
+                </span>
+              </div>
+              <span className="text-[10px] text-stone-500 block">
+                {t.nextMeal.todaySoFar} {n.consumed} {n.unit} • {t.nextMeal.withThisMeal} {n.withMeal} {n.unit}
+              </span>
+            </div>
+          ))}
         </div>
       </Card>
 
@@ -396,18 +436,12 @@ export default function NextMealPage() {
                 {/* Macro summary pills */}
                 <div className="mt-4 pt-3 border-t border-stone-100">
                   <div className="grid grid-cols-2 gap-2 text-xs font-semibold mb-3">
-                    <div className="bg-stone-50 p-1.5 rounded-lg border border-stone-200/60 text-stone-700">
-                      🔥 {option.calories} {t.common.calories}
-                    </div>
-                    <div className="bg-emerald-50 p-1.5 rounded-lg border border-emerald-200/60 text-emerald-800">
-                      Na {option.sodium_mg} {t.common.mg}
-                    </div>
-                    <div className="bg-amber-50 p-1.5 rounded-lg border border-amber-200/60 text-amber-900">
-                      Carbs {option.carbs_g} {t.common.grams}
-                    </div>
-                    <div className="bg-sky-50 p-1.5 rounded-lg border border-sky-200/60 text-sky-900">
-                      Protein {option.protein_g} {t.common.grams}
-                    </div>
+                    {/* Only the nutrients this user tracks */}
+                    {getPresentNutrients(option, { language, context: 'report', includeZero: true, keys: trackedNutrients }).map((n) => (
+                      <div key={n.def.key} className={`p-1.5 rounded-lg border ${n.def.badgeClass}`}>
+                        {n.def.key === 'calories' ? `🔥 ${n.value} ${t.common.calories}` : `${n.label} ${n.value} ${n.unit}`}
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>

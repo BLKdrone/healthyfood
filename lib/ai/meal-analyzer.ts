@@ -1,7 +1,7 @@
 'use server';
 
 import { ApiError, GoogleGenAI, Type, Schema } from '@google/genai';
-import { extractNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
+import { extractNutrientMap, sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 
 export interface PlateZone {
@@ -58,6 +58,17 @@ export interface MealAnalysisResult {
   recommendations: string[];
 }
 
+// Optional nutrients (fat, sugar, fiber, ...) come from the nutrient registry, so adding one
+// there automatically asks the AI for it. Core nutrients have their own fields below.
+const OPTIONAL_NUTRIENTS = TRACKED_NUTRIENTS.filter((d) => !d.core);
+const optionalNutrientSchema: Record<string, Schema> = Object.fromEntries(
+  OPTIONAL_NUTRIENTS.map((d) => [
+    d.key,
+    { type: Type.NUMBER, description: `Estimated ${d.labelEn.toLowerCase()} in ${d.unitEn} for this component` },
+  ])
+);
+const optionalNutrientPromptList = OPTIONAL_NUTRIENTS.map((d) => d.key).join(', ');
+
 const responseSchema: Schema = {
   type: Type.OBJECT,
   properties: {
@@ -113,6 +124,7 @@ const responseSchema: Schema = {
           sodium_mg: { type: Type.NUMBER, description: 'Estimated sodium in mg for this component' },
           carbs_g: { type: Type.NUMBER, description: 'Estimated carbs in g for this component' },
           protein_g: { type: Type.NUMBER, description: 'Estimated protein in g for this component' },
+          ...optionalNutrientSchema,
           bubbleMessage: {
             type: Type.STRING,
             description: 'Very short speech-bubble tip, max 28 characters, with one emoji. Example: "Eat more veggies 🥦"',
@@ -244,7 +256,7 @@ export async function analyzeMeal(
                 },
               },
               {
-                text: `Analyze the food visible in this meal image and return valid JSON matching the schema. Estimate total dish and per-zone calories, carbs_g, protein_g, and sodium_mg. IMPORTANT: Many foods contain multiple nutrients (for example, breaded fried chicken/tonkatsu contains protein_g, carbs_g from breading, and sodium_mg from seasoning; grains/rice contain carbs_g and some protein_g). Estimate EVERY nutrient present in EACH individual zone accurately rather than putting zero for secondary nutrients. Return at least one zone for the visible food; include a separate zone for each visible vegetable, protein, or carbohydrate region. Never return an empty zones array. First return plate: the bounding box of the whole bowl or plate (its outer rim) as ymin, xmin, ymax, xmax on a 0-1000 scale. For each zone, return a polygon of 6 to 10 {y, x} points on a 0-1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right, relative to the full input image) that tightly traces only that food, staying on the food and strictly inside the plate or bowl rim, never on the table or background. For each zone set confidence ("high", "medium", or "low"). If confidence is medium or low, or if the food could easily be another dish (e.g. pork vs chicken cutlet, fried fish, tofu), list 2 to 4 likely alternatives. For each zone set actualRatio to the percent of the food on the plate that this zone covers (all zones together should add up to about 100), and targetRatio to the ideal percent for a balanced plate (veggies 50, protein 25, carbs 25). ${languagePrompt} Give a portion score from 0 to 10 and friendly feedback.`,
+                text: `Analyze the food visible in this meal image and return valid JSON matching the schema. Estimate total dish and per-zone calories, carbs_g, protein_g, and sodium_mg. IMPORTANT: Many foods contain multiple nutrients (for example, breaded fried chicken/tonkatsu contains protein_g, carbs_g from breading, and sodium_mg from seasoning; grains/rice contain carbs_g and some protein_g). Estimate EVERY nutrient present in EACH individual zone accurately rather than putting zero for secondary nutrients. For each zone also estimate ${optionalNutrientPromptList} (use 0 only when the food truly contains none). Return at least one zone for the visible food; include a separate zone for each visible vegetable, protein, or carbohydrate region. Never return an empty zones array. First return plate: the bounding box of the whole bowl or plate (its outer rim) as ymin, xmin, ymax, xmax on a 0-1000 scale. For each zone, return a polygon of 6 to 10 {y, x} points on a 0-1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right, relative to the full input image) that tightly traces only that food, staying on the food and strictly inside the plate or bowl rim, never on the table or background. For each zone set confidence ("high", "medium", or "low"). If confidence is medium or low, or if the food could easily be another dish (e.g. pork vs chicken cutlet, fried fish, tofu), list 2 to 4 likely alternatives. For each zone set actualRatio to the percent of the food on the plate that this zone covers (all zones together should add up to about 100), and targetRatio to the ideal percent for a balanced plate (veggies 50, protein 25, carbs 25). ${languagePrompt} Give a portion score from 0 to 10 and friendly feedback.`,
               },
             ],
           },
@@ -344,12 +356,20 @@ export async function analyzeMeal(
       const zSodium = zone.sodium_mg && zone.sodium_mg > 0 ? zone.sodium_mg : Math.round((raw.sodium_mg || 400) * ratioFrac);
       const zCarbs = zone.carbs_g !== undefined ? zone.carbs_g : Math.round((raw.carbs_g || 45) * ratioFrac);
       const zProtein = zone.protein_g !== undefined ? zone.protein_g : Math.round((raw.protein_g || 25) * ratioFrac);
+      // Collect the optional nutrients the AI returned as separate fields (fat_g, sugar_g, ...).
+      const optionalNutrients: Record<string, number> = {};
+      for (const def of OPTIONAL_NUTRIENTS) {
+        const value = (zone as unknown as Record<string, unknown>)[def.key];
+        if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+          optionalNutrients[def.key] = value;
+        }
+      }
       const nutrients = extractNutrientMap({
         calories: zCalories,
         sodium_mg: zSodium,
         carbs_g: zCarbs,
         protein_g: zProtein,
-        nutrients: zone.nutrients,
+        nutrients: { ...zone.nutrients, ...optionalNutrients },
       });
 
       return [

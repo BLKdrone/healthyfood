@@ -14,6 +14,7 @@ import type { Meal, FoodComponent } from '@/lib/mock-data';
 import { requestNotificationPermission } from '@/lib/notifications';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { extractNutrientMap, getPresentNutrients, scaleNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
+import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
 import {
   Camera as CameraIcon,
   RefreshCw,
@@ -261,6 +262,7 @@ function CameraContent() {
   const searchParams = useSearchParams();
   const dateParam = searchParams.get('date');
   const { t, language } = useTranslation();
+  const trackedNutrients = useTrackedNutrients();
 
   const targetDate = useMemo(() => {
     if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
@@ -1509,6 +1511,7 @@ function CameraContent() {
                   const presentNutrients = getPresentNutrients(zone, {
                     language,
                     context: 'foodBadge',
+                    keys: trackedNutrients,
                   });
 
                   return (
@@ -1723,6 +1726,7 @@ function CameraContent() {
                       {
                         language,
                         context: 'report',
+                        keys: trackedNutrients,
                         includeZero: true,
                       }
                     ).map((item) => (
@@ -1755,6 +1759,7 @@ function CameraContent() {
                       {
                         language,
                         context: 'report',
+                        keys: trackedNutrients,
                         includeZero: true,
                       }
                     ).map((item) => (

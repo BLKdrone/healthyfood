@@ -25,6 +25,7 @@ import { DataLayer } from '@/lib/data-layer';
 import { simulate30MinReminder } from '@/lib/notifications';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { extractNutrientMap, getPresentNutrients, scaleNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
+import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
 import type { Meal, FoodComponent } from '@/lib/mock-data';
 
 interface PortionCardProps {
@@ -43,6 +44,7 @@ export function PortionCard({
   onIntakeUpdated,
 }: PortionCardProps) {
   const { t, language } = useTranslation();
+  const trackedNutrients = useTrackedNutrients();
   const isPending = meal.status === 'pending_intake';
   const [isTrackerOpen, setIsTrackerOpen] = useState<boolean>(isPending);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -317,7 +319,7 @@ export function PortionCard({
                     nutrients: meal.estimated_nutrients || meal.nutrients,
                   }
                 : meal,
-              { language, context: 'report', includeZero: true }
+              { language, context: 'report', includeZero: true, keys: trackedNutrients }
             ).map((n) => (
               <span
                 key={n.def.key}
@@ -427,7 +429,7 @@ export function PortionCard({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {getPresentNutrients(
                         { nutrients: scaleNutrientMap(comp, currentVal / 100) },
-                        { language, context: 'foodBadge', includeZero: currentVal === 0 }
+                        { language, context: 'foodBadge', includeZero: currentVal === 0, keys: trackedNutrients }
                       ).map((n) => (
                         <span
                           key={n.def.key}
@@ -508,6 +510,7 @@ export function PortionCard({
                   language,
                   context: 'report',
                   includeZero: true,
+                  keys: trackedNutrients,
                 }).map((n) => (
                   <span
                     key={n.def.key}
