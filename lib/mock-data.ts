@@ -19,6 +19,24 @@ export interface FoodComponent {
   protein_g: number;
   /** Extensible nutrient map keyed by NutrientKey (e.g. calories, protein_g, carbs_g, sodium_mg, plus future keys) */
   nutrients?: Record<string, number>;
+  /** AI outline of this food in the meal photo, as percent (0-100) of the full image */
+  polygon?: ScanPoint[];
+  /** Outline color chosen by the AI */
+  color?: 'mint' | 'peach' | 'butter';
+}
+
+/** A point on the meal photo, as percent (0-100) of the full image width (x) and height (y). */
+export interface ScanPoint {
+  x: number;
+  y: number;
+}
+
+/** Bounding box of the plate or bowl in the meal photo, as percent (0-100) of the full image. */
+export interface ScanPlateArea {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
 }
 
 export interface Meal {
@@ -47,6 +65,8 @@ export interface Meal {
   /** Extensible meal-level nutrient totals and pre-intake estimates */
   nutrients?: Record<string, number>;
   estimated_nutrients?: Record<string, number>;
+  /** Where the plate/bowl was in the photo when the AI scanned it */
+  plate?: ScanPlateArea;
 }
 
 export interface DailyTargets {

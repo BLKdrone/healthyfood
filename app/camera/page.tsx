@@ -1062,6 +1062,9 @@ function CameraContent() {
         carbs_g: z.carbs_g ?? Math.round((z.actualRatio / 100) * calculatedTotals.carbs_g),
         protein_g: z.protein_g ?? Math.round((z.actualRatio / 100) * calculatedTotals.protein_g),
         nutrients: extractNutrientMap(z),
+        // Keep the AI outline so the scan can be viewed again later ("View AI scan").
+        polygon: isValidPolygon(z.polygon) ? z.polygon : boxToPolygon(z.boxCoords),
+        color: z.color,
       };
     });
 
@@ -1086,6 +1089,7 @@ function CameraContent() {
       estimated_protein_g: calculatedTotals.protein_g,
       nutrients: calculatedTotals.nutrients,
       estimated_nutrients: calculatedTotals.nutrients,
+      plate: analysisResult.plate,
     });
 
     // Request notification permission for the 30-min reminder

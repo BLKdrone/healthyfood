@@ -71,7 +71,9 @@ CREATE TABLE IF NOT EXISTS public.meals (
   estimated_carbs_g INT,
   estimated_protein_g INT,
   nutrients JSONB,
-  estimated_nutrients JSONB
+  estimated_nutrients JSONB,
+  -- Bounding box of the plate/bowl in the photo (percent of image); food outlines live in `components`
+  plate JSONB
 );
 
 -- 5. USER POINTS TABLE
@@ -247,6 +249,28 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- ==============================================================================
+-- PRIVATE MEAL PHOTO STORAGE
+-- Each user can only upload/view/delete photos in a folder named with their user id.
+-- The app opens photos through short-lived signed links, never public URLs.
+-- ==============================================================================
+
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('meal-images', 'meal-images', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
+
+CREATE POLICY "Users can upload own meal images"
+  ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'meal-images' AND (storage.foldername(name))[1] = auth.uid()::text);
+
+CREATE POLICY "Users can view own meal images"
+  ON storage.objects FOR SELECT TO authenticated
+  USING (bucket_id = 'meal-images' AND (storage.foldername(name))[1] = auth.uid()::text);
+
+CREATE POLICY "Users can delete own meal images"
+  ON storage.objects FOR DELETE TO authenticated
+  USING (bucket_id = 'meal-images' AND (storage.foldername(name))[1] = auth.uid()::text);
 
 -- ==============================================================================
 -- SEED DATA FOR PARTNERS & OFFERS

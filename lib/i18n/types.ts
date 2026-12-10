@@ -271,6 +271,15 @@ export interface TranslationDictionary {
     calculatedActualIntake: string;
     originallyDetected: string;
     estShort: string;
+    viewAiScan: string;
+    aiScanTitle: string;
+    aiScanHint: string;
+    aiScanFoods: string;
+    aiScanDetected: string;
+    aiScanRecommended: string;
+    aiScanAte: string;
+    aiScanPhotoUnavailable: string;
+    categories: { veggies: string; protein: string; carbs: string };
   };
   streakModal: {
     title: string;

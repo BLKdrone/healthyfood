@@ -106,6 +106,7 @@ function mealToRow(meal: Meal) {
     estimated_protein_g: toInt(meal.estimated_protein_g),
     nutrients: meal.nutrients ?? null,
     estimated_nutrients: meal.estimated_nutrients ?? null,
+    plate: meal.plate ?? null,
   };
 }
 
@@ -138,7 +139,25 @@ function rowToMeal(m: any): Meal {
     estimated_protein_g: m.estimated_protein_g ?? undefined,
     nutrients: m.nutrients ?? undefined,
     estimated_nutrients: m.estimated_nutrients ?? undefined,
+    plate: m.plate ?? undefined,
   };
+}
+
+// Meal photos live in a private storage bucket. The meal stores a reference like
+// "storage:meal-images/<user id>/<file>", and the app swaps it for a short-lived signed link.
+const MEAL_IMAGE_BUCKET = 'meal-images';
+const MEAL_IMAGE_PREFIX = `storage:${MEAL_IMAGE_BUCKET}/`;
+const SIGNED_URL_SECONDS = 60 * 60;
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+/** Returns the storage path of a private meal photo, or null for ordinary image URLs. */
+function getMealImagePath(imageUrl: string): string | null {
+  if (imageUrl.startsWith(MEAL_IMAGE_PREFIX)) {
+    return imageUrl.slice(MEAL_IMAGE_PREFIX.length);
+  }
+  // Meals saved before photos became private stored a public URL; convert those too.
+  const match = imageUrl.match(/\/storage\/v1\/object\/(?:public|sign)\/meal-images\/([^?]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 export const DataLayer = {
@@ -398,30 +417,48 @@ export const DataLayer = {
     });
   },
 
+  /**
+   * Uploads a meal photo to the signed-in user's private folder.
+   * Returns a "storage:" reference to save on the meal (not a public URL), or null in guest mode.
+   */
   async uploadMealImage(fileBlob: Blob, fileExt: string): Promise<string | null> {
-    if (this.isLive()) {
-      const supabase = createClient();
-      if (supabase) {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const fileName = `${user.id}/${Date.now()}.${fileExt}`;
-          const { data, error } = await supabase.storage
-            .from('meal-images')
-            .upload(fileName, fileBlob, {
-              cacheControl: '3600',
-              upsert: false
-            });
-          
-          if (!error && data) {
-            const { data: { publicUrl } } = supabase.storage
-              .from('meal-images')
-              .getPublicUrl(fileName);
-            return publicUrl;
-          }
-        }
-      }
+    const cloud = await getCloudSession();
+    if (!cloud) return null;
+    const fileName = `${cloud.user.id}/${Date.now()}.${fileExt}`;
+    const { error } = await cloud.supabase.storage
+      .from(MEAL_IMAGE_BUCKET)
+      .upload(fileName, fileBlob, {
+        cacheControl: '3600',
+        upsert: false,
+      });
+    if (error) {
+      console.error('Could not upload meal photo:', error.message);
+      return null;
     }
-    return null;
+    return `${MEAL_IMAGE_PREFIX}${fileName}`;
+  },
+
+  /**
+   * Turns a meal's image_url into something an <img> can show.
+   * Private photos get a signed link valid for 1 hour; other URLs are returned unchanged.
+   */
+  async resolveMealImageUrl(imageUrl: string): Promise<string | null> {
+    if (!imageUrl) return null;
+    const path = getMealImagePath(imageUrl);
+    if (!path) return imageUrl;
+
+    const cached = signedUrlCache.get(path);
+    if (cached && cached.expiresAt > Date.now() + 60_000) return cached.url;
+
+    const supabase = createClient();
+    if (!supabase) return null;
+    const { data, error } = await supabase.storage
+      .from(MEAL_IMAGE_BUCKET)
+      .createSignedUrl(path, SIGNED_URL_SECONDS);
+    if (error || !data?.signedUrl) return null;
+
+    signedUrlCache.set(path, { url: data.signedUrl, expiresAt: Date.now() + SIGNED_URL_SECONDS * 1000 });
+    return data.signedUrl;
   },
 
   async deleteMeal(id: string): Promise<void> {

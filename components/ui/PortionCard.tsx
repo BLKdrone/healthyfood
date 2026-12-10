@@ -17,7 +17,9 @@ import {
   Bell,
   RotateCcw,
   Utensils,
+  ScanSearch,
 } from 'lucide-react';
+import { MealScanViewer, mealHasAiScan, useMealImageUrl } from '@/components/meal/MealScanViewer';
 import { fireConfetti } from '@/components/effects/Confetti';
 import { DataLayer } from '@/lib/data-layer';
 import { simulate30MinReminder } from '@/lib/notifications';
@@ -44,6 +46,10 @@ export function PortionCard({
   const isPending = meal.status === 'pending_intake';
   const [isTrackerOpen, setIsTrackerOpen] = useState<boolean>(isPending);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isScanOpen, setIsScanOpen] = useState<boolean>(false);
+  // Private photos need a temporary signed link before they can be shown.
+  const { url: imageUrl } = useMealImageUrl(meal.image_url);
+  const canViewScan = mealHasAiScan(meal);
 
   // Initialize sliders at the recommended intake percentage (NOT 100%)
   const [sliderValues, setSliderValues] = useState<Record<string, number>>(() => {
@@ -149,6 +155,7 @@ export function PortionCard({
       : 'bg-rose-100 text-rose-800 border-rose-300';
 
   return (
+    <>
     <Card
       id={`meal-${meal.id}`}
       interactive={Boolean(onClick)}
@@ -207,14 +214,18 @@ export function PortionCard({
       <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
         {/* Dish Thumbnail */}
         <div className="relative w-full sm:w-28 h-40 sm:h-28 shrink-0 rounded-2xl overflow-hidden border-2 border-stone-200/90 bg-stone-100">
-          {meal.image_url ? (
+          {imageUrl ? (
             <Image
-              src={meal.image_url}
+              src={imageUrl}
               alt={meal.title}
               fill
               className="object-cover"
               sizes="(max-width: 640px) 100vw, 112px"
+              // Signed links to private photos expire, so skip Next's image cache for them.
+              unoptimized={imageUrl !== meal.image_url}
             />
+          ) : meal.image_url ? (
+            <div className="w-full h-full animate-pulse bg-stone-200" />
           ) : (
             <div className="w-full h-full flex items-center justify-center bg-emerald-50 text-emerald-600 text-3xl">
               🥗
@@ -224,6 +235,20 @@ export function PortionCard({
           <span className="absolute bottom-2 left-2 bg-stone-900/80 backdrop-blur-xs text-white text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full">
             {t.camera.meals[meal.meal_type] || meal.meal_type}
           </span>
+          {/* Re-open the saved AI scan of this plate */}
+          {canViewScan && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsScanOpen(true);
+              }}
+              className="absolute top-2 right-2 inline-flex items-center gap-1 bg-white/90 hover:bg-white text-stone-900 text-[11px] font-bold px-2 py-1 rounded-full border border-stone-200 shadow-sm transition-colors cursor-pointer"
+            >
+              <ScanSearch className="w-3.5 h-3.5 text-emerald-600" />
+              {t.portionCard.viewAiScan}
+            </button>
+          )}
         </div>
 
         {/* Content Details */}
@@ -512,5 +537,10 @@ export function PortionCard({
         </div>
       )}
     </Card>
+    {/* Rendered outside the Card so the card's hover animation can't trap the popup */}
+    {canViewScan && (
+      <MealScanViewer meal={meal} isOpen={isScanOpen} onClose={() => setIsScanOpen(false)} />
+    )}
+    </>
   );
 }
