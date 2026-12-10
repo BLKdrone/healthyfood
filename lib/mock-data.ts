@@ -129,6 +129,8 @@ export interface NextMealOption {
   carbs_g: number;
   protein_g: number;
   fiber_g: number;
+  /** Optional nutrients (fat, sugar, ...) keyed as in lib/nutrition/nutrients.ts */
+  nutrients?: Record<string, number>;
   why_this_meal: string;
   prep_time: string;
   highlights: string[];
@@ -141,6 +143,8 @@ export interface RxSuggestion {
   sodium_mg: number;
   protein_g: number;
   carbs_g: number;
+  /** Optional nutrients (fat, sugar, ...) keyed as in lib/nutrition/nutrients.ts */
+  nutrients?: Record<string, number>;
   tags: string[];
   image_url: string;
   dietitian_note: string;
@@ -564,6 +568,7 @@ export const RX_SUGGESTIONS: RxSuggestion[] = [
     sodium_mg: 240,
     protein_g: 39,
     carbs_g: 18,
+    nutrients: { fat_g: 26, saturated_fat_g: 5, sugar_g: 9, fiber_g: 4, cholesterol_mg: 95, potassium_mg: 1050 },
     tags: ['Low Sodium', 'High Omega-3'],
     image_url: 'https://images.unsplash.com/photo-1467003909585-2f8a72700288?w=500&auto=format&fit=crop&q=80',
     dietitian_note: 'Prescribed for heart rate variability and blood pressure stability.',
@@ -575,6 +580,7 @@ export const RX_SUGGESTIONS: RxSuggestion[] = [
     sodium_mg: 290,
     protein_g: 28,
     carbs_g: 32,
+    nutrients: { fat_g: 20, saturated_fat_g: 3, sugar_g: 6, fiber_g: 9, cholesterol_mg: 0, potassium_mg: 780 },
     tags: ['Plant Protein', 'Low GI'],
     image_url: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=500&auto=format&fit=crop&q=80',
     dietitian_note: 'High plant fiber slows digestion and keeps post-meal glucose steady.',
@@ -586,6 +592,7 @@ export const RX_SUGGESTIONS: RxSuggestion[] = [
     sodium_mg: 310,
     protein_g: 42,
     carbs_g: 36,
+    nutrients: { fat_g: 19, saturated_fat_g: 5, sugar_g: 10, fiber_g: 6, cholesterol_mg: 110, potassium_mg: 1150 },
     tags: ['Lean Protein', 'Potassium Rich'],
     image_url: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=500&auto=format&fit=crop&q=80',
     dietitian_note: 'Naturally high in potassium to gently balance electrolytes.',
@@ -605,6 +612,7 @@ export const NEXT_MEAL_OPTIONS: NextMealOption[] = [
     carbs_g: 24,
     protein_g: 36,
     fiber_g: 8,
+    nutrients: { fat_g: 20, saturated_fat_g: 3, sugar_g: 5, cholesterol_mg: 75, potassium_mg: 1000 },
     why_this_meal:
       'Because lunch included 580mg of sodium, this dinner provides 36g of restorative lean protein while staying under 220mg of sodium, safeguarding your 1,800mg daily doctor limit.',
     prep_time: '20 mins',
@@ -622,6 +630,7 @@ export const NEXT_MEAL_OPTIONS: NextMealOption[] = [
     carbs_g: 16,
     protein_g: 44,
     fiber_g: 6,
+    nutrients: { fat_g: 24, saturated_fat_g: 5, sugar_g: 4, cholesterol_mg: 125, potassium_mg: 900 },
     why_this_meal:
       'Leaves 14g of carbs unspent while pumping 44g of clean protein, closing your daily protein gap without triggering any late-evening blood glucose spikes.',
     prep_time: '25 mins',
@@ -639,6 +648,7 @@ export const NEXT_MEAL_OPTIONS: NextMealOption[] = [
     carbs_g: 32,
     protein_g: 19,
     fiber_g: 13,
+    nutrients: { fat_g: 24, saturated_fat_g: 3, sugar_g: 9, cholesterol_mg: 0, potassium_mg: 950 },
     why_this_meal:
       'Packed with 13g of prebiotic soluble fiber that supports gut microbiome diversity and ensures deep, uninterrupted overnight recovery.',
     prep_time: '15 mins',

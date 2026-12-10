@@ -26,6 +26,12 @@ export interface NutrientDefinition {
    * (e.g. meals scanned before they existed) and is hidden instead of shown as 0.
    */
   core?: boolean;
+  /**
+   * General daily guideline for an adult on ~2,000 kcal (free plan). 'limit' = stay under it
+   * (bar turns amber/red as you approach it); 'goal' = try to reach it.
+   * Core nutrients use the user's daily targets instead. Doctors will override these per patient later.
+   */
+  dailyGuide?: { amount: number; kind: 'limit' | 'goal' };
 }
 
 /**
@@ -98,6 +104,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   // Optional nutrients a user can choose to track (Profile > Nutrients I track).
   {
     key: 'fat_g',
+    dailyGuide: { amount: 65, kind: 'limit' },
     labelEn: 'Fat',
     labelTh: 'ไขมัน',
     unitEn: 'g',
@@ -112,6 +119,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'saturated_fat_g',
+    dailyGuide: { amount: 20, kind: 'limit' },
     labelEn: 'Saturated fat',
     labelTh: 'ไขมันอิ่มตัว',
     unitEn: 'g',
@@ -126,6 +134,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'sugar_g',
+    dailyGuide: { amount: 24, kind: 'limit' },
     labelEn: 'Sugar',
     labelTh: 'น้ำตาล',
     unitEn: 'g',
@@ -140,6 +149,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'fiber_g',
+    dailyGuide: { amount: 25, kind: 'goal' },
     labelEn: 'Fiber',
     labelTh: 'ใยอาหาร',
     unitEn: 'g',
@@ -154,6 +164,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'cholesterol_mg',
+    dailyGuide: { amount: 300, kind: 'limit' },
     labelEn: 'Cholesterol',
     labelTh: 'คอเลสเตอรอล',
     unitEn: 'mg',
@@ -168,6 +179,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'potassium_mg',
+    dailyGuide: { amount: 3500, kind: 'goal' },
     labelEn: 'Potassium',
     labelTh: 'โพแทสเซียม',
     unitEn: 'mg',

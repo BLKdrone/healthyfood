@@ -80,17 +80,23 @@ export default function NextMealPage() {
   const consumedCarbs = confirmedDayMeals.reduce((sum, m) => sum + m.carbs_g, 0);
   const consumedProtein = confirmedDayMeals.reduce((sum, m) => sum + m.protein_g, 0);
 
-  // Tracked optional nutrients (fat, sugar, ...): no limits yet, so show today's total and the total with this meal.
+  // Tracked optional nutrients (fat, sugar, ...): same budget cards as sodium/carbs/protein,
+  // measured against the general daily guideline (limit or goal) from the nutrient list.
   const extraNutrientRows = useMemo(() => {
     const consumed = sumNutrientMaps(confirmedDayMeals);
     const optionMap = selectedOption ? extractNutrientMap(selectedOption) : {};
-    return TRACKED_NUTRIENTS.filter((def) => !def.core && trackedNutrients.includes(def.key)).map((def) => ({
-      def,
-      label: language === 'th' ? def.labelTh : def.labelEn,
-      unit: language === 'th' ? def.unitTh : def.unitEn,
-      consumed: consumed[def.key] ?? 0,
-      withMeal: (consumed[def.key] ?? 0) + (optionMap[def.key] ?? 0),
-    }));
+    return TRACKED_NUTRIENTS.filter((def) => !def.core && def.dailyGuide && trackedNutrients.includes(def.key)).map((def) => {
+      const guide = def.dailyGuide!;
+      const withMeal = (consumed[def.key] ?? 0) + (optionMap[def.key] ?? 0);
+      return {
+        def,
+        guide,
+        label: language === 'th' ? def.labelTh : def.labelEn,
+        unit: language === 'th' ? def.unitTh : def.unitEn,
+        withMeal,
+        remaining: guide.amount - withMeal,
+      };
+    });
   }, [confirmedDayMeals, selectedOption, trackedNutrients, language]);
 
   // Baseline remaining before this meal
@@ -358,17 +364,31 @@ export default function NextMealPage() {
           </div>
           )}
 
-          {/* Tracked optional nutrients (no limits yet) */}
+          {/* Tracked optional nutrients: same card as sodium/carbs (limits) or protein (goals) */}
           {extraNutrientRows.map((n) => (
-            <div key={n.def.key} className="p-3.5 rounded-2xl bg-stone-50/80 border border-stone-200/70 space-y-1.5">
+            <div key={n.def.key} className={`p-3.5 rounded-2xl border space-y-1.5 ${n.def.badgeClass}`}>
               <div className="flex items-center justify-between text-xs">
-                <span className={`font-bold px-2 py-0.5 rounded-lg border ${n.def.badgeClass}`}>{n.label}</span>
-                <span className="font-bold text-stone-900">
-                  {n.withMeal} {n.unit}
+                <span className="font-bold">{n.label}</span>
+                <span className="font-bold">
+                  {n.guide.kind === 'limit'
+                    ? n.remaining >= 0
+                      ? `${n.remaining} ${n.unit} ${t.nextMeal.amountLeft}`
+                      : `+${Math.abs(n.remaining)} ${n.unit} ${t.nextMeal.amountOver}`
+                    : n.remaining <= 0
+                      ? t.nextMeal.proteinGoalHit
+                      : `${n.remaining} ${n.unit} ${t.nextMeal.amountToGo}`}
                 </span>
               </div>
+              <ProgressBar
+                current={n.withMeal}
+                max={n.guide.amount}
+                size="sm"
+                autoStatusColor={n.guide.kind === 'limit'}
+                color="green"
+                showValues={false}
+              />
               <span className="text-[10px] text-stone-500 block">
-                {t.nextMeal.todaySoFar} {n.consumed} {n.unit} • {t.nextMeal.withThisMeal} {n.withMeal} {n.unit}
+                {n.guide.kind === 'limit' ? t.nextMeal.carbsCap : t.nextMeal.proteinGoal} {n.guide.amount} {n.unit}
               </span>
             </div>
           ))}

@@ -14,7 +14,7 @@ import { formatDateKey } from '@/components/calendar/MealPlannerCalendar';
 import { DataLayer } from '@/lib/data-layer';
 import type { Meal, DailyTargets, Profile } from '@/lib/mock-data';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
-import { extractNutrientMap, sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
+import { sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
 import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
 import {
   Flame,
@@ -195,20 +195,19 @@ function HomePageContent() {
   const totalCarbs = confirmedNutrients.carbs_g ?? 0;
   const totalProtein = confirmedNutrients.protein_g ?? 0;
 
-  // Tracked optional nutrients (fat, sugar, ...): confirmed total plus an estimate for meals not yet confirmed.
-  // They have no daily limit yet, so they show as rows instead of bars.
-  const extraDailyNutrients = useMemo(() => {
-    const pendingTotals = sumNutrientMaps(
-      pendingMeals.map((m) => ({ nutrients: extractNutrientMap({ nutrients: m.estimated_nutrients ?? m.nutrients }) }))
-    );
-    return TRACKED_NUTRIENTS.filter((def) => !def.core && trackedNutrients.includes(def.key)).map((def) => ({
-      def,
-      label: language === 'th' ? def.labelTh : def.labelEn,
-      unit: language === 'th' ? def.unitTh : def.unitEn,
-      confirmed: confirmedNutrients[def.key],
-      pending: pendingTotals[def.key] ?? 0,
-    }));
-  }, [confirmedNutrients, pendingMeals, language, trackedNutrients]);
+  // Tracked optional nutrients (fat, sugar, ...): shown as bars like sodium/carbs/protein,
+  // measured against the general daily guideline (limit or goal) from the nutrient list.
+  const extraDailyNutrients = useMemo(
+    () =>
+      TRACKED_NUTRIENTS.filter((def) => !def.core && def.dailyGuide && trackedNutrients.includes(def.key)).map((def) => ({
+        def,
+        guide: def.dailyGuide!,
+        label: language === 'th' ? def.labelTh : def.labelEn,
+        unit: language === 'th' ? def.unitTh : def.unitEn,
+        current: confirmedNutrients[def.key] ?? 0,
+      })),
+    [confirmedNutrients, language, trackedNutrients]
+  );
 
   // Pending estimated intake
   const pendingCalories = pendingMeals.reduce((sum, m) => sum + (m.estimated_calories || m.calories), 0);
@@ -510,25 +509,18 @@ function HomePageContent() {
                   color="softblue"
                 />
               )}
-              {extraDailyNutrients.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-stone-100">
-                  {extraDailyNutrients.map((n) => (
-                    <div key={n.def.key} className="flex items-center justify-between gap-2 text-xs">
-                      <span className={`font-bold px-2.5 py-0.5 rounded-lg border ${n.def.badgeClass}`}>
-                        {n.label}
-                      </span>
-                      <span className="flex items-center gap-1.5 font-black text-stone-900">
-                        {n.confirmed !== undefined ? `${n.confirmed} ${n.unit}` : '—'}
-                        {n.pending > 0 && (
-                          <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100/90 px-1.5 py-0.5 rounded-full border border-amber-300">
-                            +{n.pending} {n.unit} {t.home.pendingEstShort}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {extraDailyNutrients.map((n) => (
+                <ProgressBar
+                  key={n.def.key}
+                  label={n.label}
+                  current={n.current}
+                  max={n.guide.amount}
+                  unit={n.unit}
+                  // Limits (fat, sugar, ...) warn as you approach them; goals (fiber, potassium) fill up like protein.
+                  autoStatusColor={n.guide.kind === 'limit'}
+                  color="green"
+                />
+              ))}
             </div>
           </Card>
 

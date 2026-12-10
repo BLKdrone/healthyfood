@@ -211,6 +211,9 @@ export interface TranslationDictionary {
     proteinGoalHit: string;
     proteinToGo: string;
     proteinGoal: string;
+    amountLeft: string;
+    amountOver: string;
+    amountToGo: string;
     recommendedTitle: string;
     tapToCompare: string;
     selectedBadge: string;
