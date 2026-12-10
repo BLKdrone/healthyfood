@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback, useMemo, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, Suspense } from 'react';
 import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card } from '@/components/ui/Card';
@@ -11,6 +11,8 @@ import { DataLayer } from '@/lib/data-layer';
 import { formatDateKey } from '@/components/calendar/MealPlannerCalendar';
 import type { Meal, FoodComponent } from '@/lib/mock-data';
 import { requestNotificationPermission } from '@/lib/notifications';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { extractNutrientMap, getPresentNutrients, scaleNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
 import {
   Camera as CameraIcon,
   RefreshCw,
@@ -31,6 +33,8 @@ import {
   CheckCircle2,
   ShieldAlert,
   ShieldCheck,
+  ClipboardList,
+  Lightbulb,
 } from 'lucide-react';
 
 const MEAL_TYPES: { id: Meal['meal_type']; label: string; icon: string }[] = [
@@ -146,36 +150,84 @@ const FRACTIONS: { value: number; label: string }[] = [
   { value: 3 / 4, label: '¾' },
 ];
 
-const CATEGORY_LABELS: Record<PlateZone['category'], string> = {
-  veggies: 'veggies 🥦',
-  protein: 'protein 🍗',
-  carbs: 'carbs 🍚',
-};
+// Shared Magic Plate recommended intake percentage (capped at 100% of what is on the plate).
+function getRecommendedIntakePercent(zone: PlateZone): number {
+  if (zone.actualRatio > zone.targetRatio && zone.actualRatio > 0 && zone.targetRatio > 0) {
+    return Math.min(100, Math.max(25, Math.round((zone.targetRatio / zone.actualRatio) * 100)));
+  }
+  return 100;
+}
 
-// Turns target vs actual share of the plate into a simple fraction tip, e.g. "Eat ½ of the carbs 🍚".
-function portionAdvice(zone: PlateZone): string {
+// Formats floating bubble guidance with the food's exact card name (and no nutrient text).
+function portionAdvice(zone: PlateZone, language: 'en' | 'th' = 'en'): string {
+  const isTh = language === 'th';
+  const foodName = zone.userConfirmedName || zone.name;
   const { targetRatio, actualRatio } = zone;
+
   if (!Number.isFinite(targetRatio) || !Number.isFinite(actualRatio) || actualRatio <= 0 || targetRatio <= 0) {
-    return zone.bubbleMessage;
+    return zone.bubbleMessage || foodName;
   }
 
-  const label = CATEGORY_LABELS[zone.category] ?? 'this part';
   const ratio = targetRatio / actualRatio; // <1 = too much on the plate, >1 = too little
-
-  if (ratio >= 0.88 && ratio <= 1.12) return `Perfect portion ✓ ${label}`;
+  if (ratio >= 0.88 && ratio <= 1.12) {
+    return isTh ? `พอดีเป๊ะ ✓ ${foodName}` : `Perfect ✓ ${foodName}`;
+  }
 
   if (ratio < 1) {
     const nearest = FRACTIONS.reduce((best, f) =>
       Math.abs(f.value - ratio) < Math.abs(best.value - ratio) ? f : best
     );
-    return `Eat ${nearest.label} of the ${label}`;
+    return isTh ? `ทาน ${nearest.label} ของ${foodName}` : `Eat ${nearest.label} of ${foodName}`;
   }
 
   const extra = ratio - 1; // how much more, as a share of what is already there
-  if (extra >= 0.9) return `Double the ${label}`;
+  if (extra >= 0.9) {
+    return isTh ? `เพิ่ม${foodName} 2 เท่า` : `Double ${foodName}`;
+  }
   const quarters = Math.min(3, Math.max(1, Math.round(extra * 4)));
-  return `Add ${['', '¼', '½', '¾'][quarters]} more ${label}`;
+  const frac = ['', '¼', '½', '¾'][quarters];
+  return isTh ? `เพิ่ม${foodName}อีก ${frac}` : `Add ${frac} more ${foodName}`;
 }
+// Read-only geometric helpers used strictly to keep floating bubbles as close to their own polygon as possible.
+function isPointInPolygon(px: number, py: number, polygon: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x, yi = polygon[i].y;
+    const xj = polygon[j].x, yj = polygon[j].y;
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointToSegmentDistance(px: number, py: number, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - a.x, py - a.y);
+  const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / lenSq));
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+function distanceToPolygon(px: number, py: number, polygon: Point[]): number {
+  if (polygon.length === 0) return 0;
+  if (polygon.length >= 3 && isPointInPolygon(px, py, polygon)) return 0;
+  let minDist = Infinity;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const d = pointToSegmentDistance(px, py, polygon[j], polygon[i]);
+    if (d < minDist) minDist = d;
+  }
+  return minDist;
+}
+
+function polygonAreaApprox(polygon: Point[]): number {
+  let area = 0;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    area += (polygon[j].x + polygon[i].x) * (polygon[j].y - polygon[i].y);
+  }
+  return Math.abs(area / 2);
+}
+
 // Returns the polygon in screen percentages plus its bubble anchor, or null if it is off-screen.
 function mapZoneToCoverFrame(
   zone: PlateZone,
@@ -207,6 +259,7 @@ function CameraContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dateParam = searchParams.get('date');
+  const { t, language } = useTranslation();
 
   const targetDate = useMemo(() => {
     if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
@@ -219,13 +272,17 @@ function CameraContent() {
 
   const isToday = formatDateKey(targetDate) === formatDateKey(new Date());
   const dateBadgeLabel = isToday
-    ? 'Today'
+    ? t.common.today
     : `${MONTH_NAMES[targetDate.getMonth()]} ${targetDate.getDate()}`;
 
   const [mealType, setMealType] = useState<Meal['meal_type']>(getDefaultMealType);
   const videoRef = useRef<HTMLVideoElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
+  const topToolbarRef = useRef<HTMLDivElement>(null);
+  const bottomOverlayRef = useRef<HTMLDivElement>(null);
+  const bubbleRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [frameAspect, setFrameAspect] = useState<number>(SCANNER_ASPECT_RATIO);
+  const [resolvedBubbles, setResolvedBubbles] = useState<Record<string, { x: number; y: number }>>({});
   const [stream, setStream] = useState<MediaStream | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [isCaptured, setIsCaptured] = useState<boolean>(false); // true when selectedImage is a photo taken with the camera
@@ -244,21 +301,334 @@ function CameraContent() {
   const [analysisImageAspectRatio, setAnalysisImageAspectRatio] = useState<number | null>(null);
   const [isLogged, setIsLogged] = useState<boolean>(false);
 
+  const overlayData = useMemo(() => {
+    if (!analysisResult) {
+      return {
+        plateEllipse: null as ReturnType<typeof mapPlateToEllipse>,
+        shapes: [] as Array<{ zone: PlateZone; shape: NonNullable<ReturnType<typeof mapZoneToCoverFrame>> }>,
+        initialBubbles: {} as Record<string, { x: number; y: number }>,
+      };
+    }
+
+    const plateEllipse = mapPlateToEllipse(analysisResult.plate, analysisImageAspectRatio, frameAspect);
+    const activeZones = verifiedZones.length > 0 ? verifiedZones : analysisResult.zones;
+    const shapes = activeZones.flatMap((zone) => {
+      const shape = mapZoneToCoverFrame(zone, analysisImageAspectRatio, frameAspect);
+      return shape ? [{ zone, shape }] : [];
+    });
+
+    // Initial fallback coordinates close to each polygon before DOM measurement runs.
+    const minTop = 28;
+    const maxBottom = 74;
+    const estH = 11;
+    const estW = 48;
+    const items = shapes.map(({ zone, shape }) => {
+      const xs = shape.points.map((p) => p.x);
+      const ys = shape.points.map((p) => p.y);
+      const centerX = xs.reduce((s, v) => s + v, 0) / Math.max(1, xs.length);
+      const centerY = ys.reduce((s, v) => s + v, 0) / Math.max(1, ys.length);
+      let x = Math.min(72, Math.max(28, centerX));
+      let y = Math.max(shape.anchorY, minTop);
+      if (y > maxBottom) y = Math.min(maxBottom, Math.max(minTop, centerY + estH / 2));
+      return { id: zone.id, x, y, points: shape.points };
+    });
+
+    const sorted = [...items].sort((a, b) => a.y - b.y || a.x - b.x);
+    const placed: Array<{ x: number; y: number }> = [];
+    const initialBubbles: Record<string, { x: number; y: number }> = {};
+
+    for (const item of sorted) {
+      let bestX = item.x;
+      let bestY = Math.min(maxBottom, Math.max(minTop, item.y));
+      let bestScore = Infinity;
+      for (let cy = minTop; cy <= maxBottom; cy += 4) {
+        for (let cx = 26; cx <= 74; cx += 8) {
+          if (placed.some((p) => Math.abs(p.x - cx) < estW && Math.abs(p.y - cy) < estH)) continue;
+          const dist = distanceToPolygon(cx, cy - estH / 2, item.points) + 0.1 * Math.hypot(cx - item.x, cy - item.y);
+          if (dist < bestScore) {
+            bestScore = dist;
+            bestX = cx;
+            bestY = cy;
+          }
+        }
+      }
+      placed.push({ x: bestX, y: bestY });
+      initialBubbles[item.id] = { x: bestX, y: bestY };
+    }
+
+    return { plateEllipse, shapes, initialBubbles };
+  }, [analysisResult, verifiedZones, analysisImageAspectRatio, frameAspect]);
+
+  // Measure real bubble DOM bounding boxes and pick the collision-free placement closest to each polygon.
+  useLayoutEffect(() => {
+    const screenEl = screenRef.current;
+    if (!analysisResult || overlayData.shapes.length === 0 || !screenEl) {
+      setResolvedBubbles((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      return;
+    }
+
+    const frameW = screenEl.clientWidth;
+    const frameH = screenEl.clientHeight;
+    if (frameW <= 0 || frameH <= 0) return;
+
+    const topBarH = topToolbarRef.current?.offsetHeight ?? 110;
+    const bottomBarH = bottomOverlayRef.current?.offsetHeight ?? 160;
+    const minTopPct = Math.min(38, (topBarH / frameH) * 100 + 1.5);
+    const maxBottomPct = Math.max(minTopPct + 20, 100 - (bottomBarH / frameH) * 100 - 1.5);
+    const gapXPct = (6 / frameW) * 100;
+    const gapYPct = (6 / frameH) * 100;
+
+    const clamp = (val: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, val));
+
+    interface BoxInput {
+      id: string;
+      points: Point[];
+      area: number;
+      idealX: number;
+      idealY: number;
+      centerX: number;
+      centerY: number;
+      wPct: number;
+      hPct: number;
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+    }
+
+    const inputs: BoxInput[] = overlayData.shapes.map(({ zone, shape }) => {
+      const el = bubbleRefs.current[zone.id];
+      const wPx = el?.offsetWidth || frameW * 0.48;
+      const hPx = el?.offsetHeight || 52;
+      const wPct = Math.min(72, (wPx / frameW) * 100);
+      const hPct = Math.min(28, (hPx / frameH) * 100);
+
+      const minX = wPct / 2 + 2;
+      const maxX = Math.max(minX, 100 - wPct / 2 - 2);
+      const minY = Math.min(maxBottomPct, minTopPct + hPct);
+      const maxY = maxBottomPct;
+
+      const xs = shape.points.map((p) => p.x);
+      const ys = shape.points.map((p) => p.y);
+      const centerX = xs.reduce((s, v) => s + v, 0) / Math.max(1, xs.length);
+      const centerY = ys.reduce((s, v) => s + v, 0) / Math.max(1, ys.length);
+
+      let idealX = centerX;
+      let idealY = shape.anchorY;
+      if (overlayData.plateEllipse) {
+        const pe = overlayData.plateEllipse;
+        idealX = clamp(idealX, pe.cx - pe.rx * 0.72, pe.cx + pe.rx * 0.72);
+        idealY = clamp(idealY, pe.cy - pe.ry * 0.75, pe.cy + pe.ry * 0.75);
+      }
+      idealX = clamp(idealX, minX, maxX);
+      idealY = clamp(idealY, minY, maxY);
+
+      return {
+        id: zone.id,
+        points: shape.points,
+        area: polygonAreaApprox(shape.points),
+        idealX,
+        idealY,
+        centerX: clamp(centerX, minX, maxX),
+        centerY: clamp(centerY + hPct / 2, minY, maxY),
+        wPct,
+        hPct,
+        minX,
+        maxX,
+        minY,
+        maxY,
+      };
+    });
+
+    const solveForOrder = (order: BoxInput[]) => {
+      const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+      const positions: Record<string, { x: number; y: number }> = {};
+      let totalCost = 0;
+
+      const rectsOverlap = (ax: number, ay: number, w: number, h: number, gx: number, gy: number) => {
+        const aLeft = ax - w / 2 - gx;
+        const aRight = ax + w / 2 + gx;
+        const aTop = ay - h - gy;
+        const aBottom = ay + gy;
+        return placed.some(
+          (b) => !(aRight <= b.left || aLeft >= b.right || aBottom <= b.top || aTop >= b.bottom)
+        );
+      };
+
+      for (const box of order) {
+        const polyMinY = Math.min(...box.points.map((p) => p.y));
+        const polyMaxY = Math.max(...box.points.map((p) => p.y));
+
+        const xSet = new Set<number>([
+          box.idealX,
+          box.centerX,
+          box.minX,
+          box.maxX,
+          clamp(box.idealX - 10, box.minX, box.maxX),
+          clamp(box.idealX + 10, box.minX, box.maxX),
+        ]);
+        for (const p of placed) {
+          xSet.add(clamp(p.right + box.wPct / 2 + gapXPct, box.minX, box.maxX));
+          xSet.add(clamp(p.left - box.wPct / 2 - gapXPct, box.minX, box.maxX));
+        }
+        for (let gx = box.minX; gx <= box.maxX; gx += 6) {
+          xSet.add(Math.round(gx * 10) / 10);
+        }
+
+        const ySet = new Set<number>([
+          box.idealY,
+          box.centerY,
+          clamp(polyMinY, box.minY, box.maxY),
+          clamp(polyMinY + box.hPct, box.minY, box.maxY),
+          clamp(polyMaxY + box.hPct, box.minY, box.maxY),
+          box.minY,
+          box.maxY,
+        ]);
+        for (const p of placed) {
+          const below = p.bottom + box.hPct + gapYPct;
+          if (below <= box.maxY) ySet.add(below);
+          const above = p.top - gapYPct;
+          if (above >= box.minY) ySet.add(above);
+        }
+        for (let gy = box.minY; gy <= box.maxY; gy += 3) {
+          ySet.add(Math.round(gy * 10) / 10);
+        }
+
+        const xCandidates = Array.from(xSet);
+        const yCandidates = Array.from(ySet);
+
+        let chosen: { x: number; y: number } | null = null;
+        let bestCost = Infinity;
+
+        for (const [gx, gy] of [
+          [gapXPct, gapYPct],
+          [gapXPct * 0.4, gapYPct * 0.4],
+          [0.15, 0.15],
+        ]) {
+          for (const cy of yCandidates) {
+            for (const cx of xCandidates) {
+              if (rectsOverlap(cx, cy, box.wPct, box.hPct, gx, gy)) continue;
+              const bubbleCenterY = cy - box.hPct / 2;
+              const polyDist = distanceToPolygon(cx, bubbleCenterY, box.points);
+              const anchorBias = 0.15 * Math.hypot(cx - box.idealX, cy - box.idealY);
+              const score = polyDist + anchorBias;
+              if (score < bestCost) {
+                bestCost = score;
+                chosen = { x: cx, y: cy };
+              }
+            }
+          }
+          if (chosen) break;
+        }
+
+        // Fallback if packed: pick spot with minimal overlap area + proximity penalty
+        if (!chosen) {
+          let fallbackScore = Infinity;
+          let bestX = box.idealX;
+          let bestY = box.idealY;
+          for (const cy of yCandidates) {
+            for (const cx of [box.idealX, box.centerX, box.minX, box.maxX]) {
+              const aLeft = cx - box.wPct / 2;
+              const aRight = cx + box.wPct / 2;
+              const aTop = cy - box.hPct;
+              const aBottom = cy;
+              let overlapArea = 0;
+              for (const b of placed) {
+                const ox = Math.max(0, Math.min(aRight, b.right) - Math.max(aLeft, b.left));
+                const oy = Math.max(0, Math.min(aBottom, b.bottom) - Math.max(aTop, b.top));
+                overlapArea += ox * oy;
+              }
+              const polyDist = distanceToPolygon(cx, cy - box.hPct / 2, box.points);
+              const score = overlapArea * 50 + polyDist;
+              if (score < fallbackScore) {
+                fallbackScore = score;
+                bestX = cx;
+                bestY = cy;
+              }
+            }
+          }
+          chosen = { x: bestX, y: bestY };
+          bestCost = fallbackScore;
+        }
+
+        totalCost += bestCost;
+        placed.push({
+          left: chosen.x - box.wPct / 2,
+          right: chosen.x + box.wPct / 2,
+          top: chosen.y - box.hPct,
+          bottom: chosen.y,
+        });
+        positions[box.id] = chosen;
+      }
+
+      return { positions, totalCost };
+    };
+
+    const candidateOrders: BoxInput[][] = [
+      [...inputs].sort((a, b) => a.area - b.area),
+      [...inputs].sort((a, b) => a.idealY - b.idealY || a.idealX - b.idealX),
+      [...inputs].sort((a, b) => b.idealY - a.idealY || a.idealX - b.idealX),
+      [...inputs].sort((a, b) => a.idealX - b.idealX || a.idealY - b.idealY),
+    ];
+
+    let bestSolution = solveForOrder(candidateOrders[0]);
+    for (let i = 1; i < candidateOrders.length; i++) {
+      const attempt = solveForOrder(candidateOrders[i]);
+      if (attempt.totalCost < bestSolution.totalCost) {
+        bestSolution = attempt;
+      }
+    }
+    const nextPositions = bestSolution.positions;
+
+    setResolvedBubbles((prev) => {
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(nextPositions);
+      if (
+        prevKeys.length === nextKeys.length &&
+        nextKeys.every(
+          (k) =>
+            prev[k] &&
+            Math.abs(prev[k].x - nextPositions[k].x) < 0.15 &&
+            Math.abs(prev[k].y - nextPositions[k].y) < 0.15
+        )
+      ) {
+        return prev;
+      }
+      return nextPositions;
+    });
+  }, [analysisResult, overlayData, language, frameAspect]);
+
   // Dynamic recalculation of totals based on user's verified foods and portions
   const calculatedTotals = useMemo(() => {
     if (!verifiedZones || verifiedZones.length === 0) {
+      const fallbackNutrients = extractNutrientMap(analysisResult);
+      const fallbackRecommended = analysisResult?.zones?.length
+        ? sumNutrientMaps(
+            analysisResult.zones.map((z) => ({
+              nutrients: scaleNutrientMap(z, getRecommendedIntakePercent(z) / 100),
+            }))
+          )
+        : fallbackNutrients;
       return {
-        calories: analysisResult?.calories || 0,
-        sodium_mg: analysisResult?.sodium_mg || 0,
-        carbs_g: analysisResult?.carbs_g || 0,
-        protein_g: analysisResult?.protein_g || 0,
+        calories: fallbackNutrients.calories ?? analysisResult?.calories ?? 0,
+        sodium_mg: fallbackNutrients.sodium_mg ?? analysisResult?.sodium_mg ?? 0,
+        carbs_g: fallbackNutrients.carbs_g ?? analysisResult?.carbs_g ?? 0,
+        protein_g: fallbackNutrients.protein_g ?? analysisResult?.protein_g ?? 0,
+        nutrients: fallbackNutrients,
+        recommendedNutrients: fallbackRecommended,
         portionScore: analysisResult?.portionScore || 8.5,
       };
     }
-    const calories = Math.round(verifiedZones.reduce((sum, z) => sum + (z.calories || 0), 0));
-    const sodium_mg = Math.round(verifiedZones.reduce((sum, z) => sum + (z.sodium_mg || 0), 0));
-    const carbs_g = Math.round(verifiedZones.reduce((sum, z) => sum + (z.carbs_g || 0), 0));
-    const protein_g = Math.round(verifiedZones.reduce((sum, z) => sum + (z.protein_g || 0), 0));
+    const nutrients = sumNutrientMaps(verifiedZones);
+    const recommendedNutrients = sumNutrientMaps(
+      verifiedZones.map((z) => ({
+        nutrients: scaleNutrientMap(z, getRecommendedIntakePercent(z) / 100),
+      }))
+    );
+    const calories = nutrients.calories ?? 0;
+    const sodium_mg = nutrients.sodium_mg ?? 0;
+    const carbs_g = nutrients.carbs_g ?? 0;
+    const protein_g = nutrients.protein_g ?? 0;
 
     // Dynamic Portion Score based on vegetable ratio vs target
     const totalRatio = verifiedZones.reduce((sum, z) => sum + z.actualRatio, 0) || 100;
@@ -278,6 +648,8 @@ function CameraContent() {
       sodium_mg: Math.max(sodium_mg, 1),
       carbs_g: Math.max(carbs_g, 0),
       protein_g: Math.max(protein_g, 0),
+      nutrients,
+      recommendedNutrients,
       portionScore: Math.round(portionScore * 10) / 10,
     };
   }, [verifiedZones, analysisResult]);
@@ -312,10 +684,17 @@ function CameraContent() {
           cFactor = 0.88;
         }
 
-        const baseCals = z.calories || 150;
-        const baseNa = z.sodium_mg || 120;
-        const baseCarbs = z.carbs_g || 15;
-        const baseProtein = z.protein_g || 10;
+        const nextCalories = Math.max(1, Math.round((z.calories || 150) * calFactor));
+        const nextSodium = Math.max(1, Math.round((z.sodium_mg || 120) * naFactor));
+        const nextCarbs = Math.max(0, Math.round((z.carbs_g || 15) * cFactor));
+        const nextProtein = Math.max(0, Math.round((z.protein_g || 10) * pFactor));
+        const nextNutrients = {
+          ...scaleNutrientMap(z, calFactor),
+          calories: nextCalories,
+          sodium_mg: nextSodium,
+          carbs_g: nextCarbs,
+          protein_g: nextProtein,
+        };
 
         return {
           ...z,
@@ -323,10 +702,11 @@ function CameraContent() {
           userConfirmedName: newFoodName,
           isUserEdited: true,
           confidence: 'high', // Confirmed by user
-          calories: Math.max(1, Math.round(baseCals * calFactor)),
-          sodium_mg: Math.max(1, Math.round(baseNa * naFactor)),
-          carbs_g: Math.max(0, Math.round(baseCarbs * cFactor)),
-          protein_g: Math.max(0, Math.round(baseProtein * pFactor)),
+          calories: nextCalories,
+          sodium_mg: nextSodium,
+          carbs_g: nextCarbs,
+          protein_g: nextProtein,
+          nutrients: nextNutrients,
         };
       })
     );
@@ -340,15 +720,17 @@ function CameraContent() {
         if (z.id !== zoneId) return z;
         const oldRatio = z.actualRatio || 1;
         const scale = newRatio / oldRatio;
+        const scaledNutrients = scaleNutrientMap(z, scale);
         return {
           ...z,
           actualRatio: newRatio,
           isUserEdited: true,
           estimatedGrams: Math.round(newRatio * 3.5),
-          calories: Math.max(1, Math.round((z.calories || 100) * scale)),
-          sodium_mg: Math.max(1, Math.round((z.sodium_mg || 100) * scale)),
-          carbs_g: Math.max(0, Math.round((z.carbs_g || 15) * scale)),
-          protein_g: Math.max(0, Math.round((z.protein_g || 10) * scale)),
+          calories: Math.max(1, scaledNutrients.calories ?? Math.round((z.calories || 100) * scale)),
+          sodium_mg: Math.max(1, scaledNutrients.sodium_mg ?? Math.round((z.sodium_mg || 100) * scale)),
+          carbs_g: Math.max(0, scaledNutrients.carbs_g ?? Math.round((z.carbs_g || 15) * scale)),
+          protein_g: Math.max(0, scaledNutrients.protein_g ?? Math.round((z.protein_g || 10) * scale)),
+          nutrients: scaledNutrients,
         };
       })
     );
@@ -415,14 +797,14 @@ function CameraContent() {
       setSelectedImage(null);
     } catch (err: unknown) {
       console.error('Camera initialization error:', err);
-      let errorMsg = 'Could not access camera. Please allow camera permissions or use the upload fallback below.';
+      let errorMsg = language === 'th' ? 'ไม่สามารถเข้าถึงกล้องได้ กรุณาอนุญาตการเข้าถึงกล้อง หรือใช้วิธีอัปโหลดภาพด้านล่าง' : 'Could not access camera. Please allow camera permissions or use the upload fallback below.';
       if (err instanceof DOMException) {
         if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-          errorMsg = 'Camera permission was denied. Please allow camera access in your browser address bar settings.';
+          errorMsg = language === 'th' ? 'การเข้าถึงกล้องถูกปฏิเสธ กรุณาอนุญาตสิทธิ์การเข้าถึงกล้องในการตั้งค่าเบราว์เซอร์ของคุณ' : 'Camera permission was denied. Please allow camera access in your browser address bar settings.';
         } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-          errorMsg = 'No camera device found on this system.';
+          errorMsg = language === 'th' ? 'ไม่พบอุปกรณ์กล้องบนอุปกรณ์นี้' : 'No camera device found on this system.';
         } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
-          errorMsg = 'Camera is already in use by another application or tab.';
+          errorMsg = language === 'th' ? 'กล้องกำลังถูกใช้งานโดยแอปพลิเคชันหรือแท็บอื่น' : 'Camera is already in use by another application or tab.';
         } else if (err.message) {
           errorMsg = err.message;
         }
@@ -432,7 +814,7 @@ function CameraContent() {
       setCameraError(errorMsg);
       setIsCameraActive(false);
     }
-  }, []);
+  }, [language]);
 
   // Stable function (no dependency on `stream`) so the unmount cleanup below never fires by accident.
   const stopCamera = useCallback(() => {
@@ -459,7 +841,7 @@ function CameraContent() {
   const capturePhoto = () => {
     const video = videoRef.current;
     if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
-      setCameraError('Camera is still starting. Wait a second for the picture to appear, then tap Capture.');
+      setCameraError(language === 'th' ? 'กล้องกำลังเริ่มต้นทำงาน กรุณารอสักครู่เพื่อให้ภาพปรากฏ แล้วกดถ่ายภาพอีกครั้ง' : 'Camera is still starting. Wait a second for the picture to appear, then tap Capture.');
       return;
     }
     const MAX_SIZE = 1280;
@@ -469,7 +851,7 @@ function CameraContent() {
     canvas.height = Math.round(video.videoHeight * ratio);
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      setCameraError('Could not capture the photo. Please try again or use Upload File.');
+      setCameraError(language === 'th' ? 'ไม่สามารถถ่ายภาพได้ กรุณาลองใหม่อีกครั้ง หรือใช้วิธีอัปโหลดไฟล์' : 'Could not capture the photo. Please try again or use Upload File.');
       return;
     }
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -561,94 +943,41 @@ function CameraContent() {
 
       if (!imagePayload) throw new Error("No image available to analyze");
 
-      let result: MealAnalysisResult;
-      try {
-        result = await analyzeMeal(imagePayload);
-      } catch (apiError) {
-        console.warn("External AI API failed or unavailable, using mock food analysis:", apiError);
-        // Fallback mock analysis with uncertain items and alternatives to satisfy mock data requirement
-        result = {
-          dishName: 'Crispy Cutlet & Veggie Harvest Plate',
-          portionScore: 8.8,
-          calories: 580,
-          sodium_mg: 510,
-          carbs_g: 54,
-          protein_g: 34,
-          friendlyFeedback: 'Great vegetable portion! To lower sodium, choose lean chicken or grilled fish.',
-          recommendations: ['Consider Tonkatsu Chicken or Tofu for lower saturated fat', 'Drink water 15m before lunch'],
-          plate: { top: 12, left: 10, width: 80, height: 76 },
-          zones: [
-            {
-              id: 'z-cutlet',
-              name: 'Breaded Cutlet (Tonkatsu)',
-              category: 'protein',
-              confidence: 'medium', // Uncertain item!
-              alternatives: ['Tonkatsu Pork', 'Tonkatsu Chicken', 'Fried Fish Fillet', 'Crispy Tofu Steak'],
-              targetRatio: 25,
-              actualRatio: 30,
-              status: 'decrease',
-              color: 'peach',
-              bubbleMessage: 'Eat ½ of the protein 🍗',
-              calories: 270,
-              sodium_mg: 330,
-              carbs_g: 12,
-              protein_g: 26,
-              polygon: [
-                { x: 30, y: 35 }, { x: 55, y: 32 }, { x: 62, y: 48 }, { x: 52, y: 60 }, { x: 32, y: 55 }
-              ],
-              boxCoords: { top: 32, left: 30, width: 32, height: 28 },
-            },
-            {
-              id: 'z-greens',
-              name: 'Steamed Garden Greens & Slaw',
-              category: 'veggies',
-              confidence: 'high', // Confident item!
-              alternatives: ['Steamed Garden Greens & Slaw', 'Crispy Cucumber & Edamame', 'Roasted Zucchini'],
-              targetRatio: 50,
-              actualRatio: 45,
-              status: 'optimal',
-              color: 'mint',
-              bubbleMessage: 'Perfect veggies! 🥦',
-              calories: 90,
-              sodium_mg: 60,
-              carbs_g: 12,
-              protein_g: 4,
-              polygon: [
-                { x: 18, y: 25 }, { x: 40, y: 20 }, { x: 42, y: 38 }, { x: 22, y: 45 }
-              ],
-              boxCoords: { top: 20, left: 18, width: 24, height: 25 },
-            },
-            {
-              id: 'z-rice',
-              name: 'Steamed Jasmine Rice',
-              category: 'carbs',
-              confidence: 'high', // Confident item!
-              alternatives: ['Steamed Jasmine Rice', 'Whole Grain Brown Rice', 'Quinoa Grain Medley'],
-              targetRatio: 25,
-              actualRatio: 25,
-              status: 'optimal',
-              color: 'butter',
-              bubbleMessage: 'Optimal carbs portion 🍚',
-              calories: 220,
-              sodium_mg: 120,
-              carbs_g: 42,
-              protein_g: 4,
-              polygon: [
-                { x: 58, y: 45 }, { x: 80, y: 48 }, { x: 76, y: 72 }, { x: 52, y: 68 }
-              ],
-              boxCoords: { top: 45, left: 52, width: 28, height: 27 },
-            },
-          ],
-        };
-      }
+      const result = await analyzeMeal(imagePayload, language);
 
       setAnalysisResult(result);
       setVerifiedZones(result.zones.map((z) => ({ ...z })));
     } catch (error) {
       console.error("Analysis error:", error);
-      setAnalysisError(
-        error instanceof Error ? error.message : 'Meal analysis failed. Please try again.'
-      );
+      const rawMsg = error instanceof Error ? error.message : '';
+      let friendlyMsg =
+        language === 'th'
+          ? 'การวิเคราะห์มื้ออาหารล้มเหลว กรุณาลองใหม่อีกครั้ง'
+          : 'Meal analysis failed. Please try again.';
+      if (/GEMINI_API_KEY/i.test(rawMsg)) {
+        friendlyMsg =
+          language === 'th'
+            ? 'ยังไม่ได้ตั้งค่า GEMINI_API_KEY กรุณาตรวจสอบไฟล์ .env.local แล้วลองใหม่'
+            : 'GEMINI_API_KEY is missing. Please configure .env.local and try again.';
+      } else if (/429|quota|rate/i.test(rawMsg)) {
+        friendlyMsg =
+          language === 'th'
+            ? 'ระบบ AI มีผู้ใช้งานจำนวนมากชั่วคราว กรุณารอสักครู่แล้วกด "ลองอีกครั้ง"'
+            : 'AI service is temporarily busy (rate limit). Please wait a moment and tap Try Again.';
+      } else if (/503|unavailable|overload/i.test(rawMsg)) {
+        friendlyMsg =
+          language === 'th'
+            ? 'เซิร์ฟเวอร์ AI ไม่ตอบสนองชั่วคราว กรุณากด "ลองอีกครั้ง"'
+            : 'AI service is temporarily unavailable. Please tap Try Again.';
+      } else if (/no plate zones/i.test(rawMsg)) {
+        friendlyMsg =
+          language === 'th'
+            ? 'ไม่พบอาหารในภาพ กรุณาถ่ายหรือเลือกรูปจานอาหารให้ชัดเจนขึ้นแล้วลองใหม่'
+            : 'No food items could be detected clearly in this photo. Please frame the plate and try again.';
+      } else if (rawMsg) {
+        friendlyMsg = rawMsg;
+      }
+      setAnalysisError(friendlyMsg);
     } finally {
       setIsAnalyzing(false);
     }
@@ -700,10 +1029,7 @@ function CameraContent() {
 
     // Map verified zones to FoodComponents with Magic Plate recommended intake %
     const components: FoodComponent[] = (verifiedZones.length > 0 ? verifiedZones : analysisResult.zones).map((z) => {
-      const recPercent =
-        z.actualRatio > z.targetRatio && z.actualRatio > 0
-          ? Math.min(100, Math.max(25, Math.round((z.targetRatio / z.actualRatio) * 100)))
-          : 100;
+      const recPercent = getRecommendedIntakePercent(z);
 
       return {
         id: z.id,
@@ -716,10 +1042,11 @@ function CameraContent() {
         detectedRatio: z.actualRatio,
         recommendedIntakePercent: recPercent,
         actualIntakePercent: undefined, // Pending until recorded on Home screen!
-        calories: z.calories || Math.round((z.actualRatio / 100) * calculatedTotals.calories),
-        sodium_mg: z.sodium_mg || Math.round((z.actualRatio / 100) * calculatedTotals.sodium_mg),
-        carbs_g: z.carbs_g || Math.round((z.actualRatio / 100) * calculatedTotals.carbs_g),
-        protein_g: z.protein_g || Math.round((z.actualRatio / 100) * calculatedTotals.protein_g),
+        calories: z.calories ?? Math.round((z.actualRatio / 100) * calculatedTotals.calories),
+        sodium_mg: z.sodium_mg ?? Math.round((z.actualRatio / 100) * calculatedTotals.sodium_mg),
+        carbs_g: z.carbs_g ?? Math.round((z.actualRatio / 100) * calculatedTotals.carbs_g),
+        protein_g: z.protein_g ?? Math.round((z.actualRatio / 100) * calculatedTotals.protein_g),
+        nutrients: extractNutrientMap(z),
       };
     });
 
@@ -742,6 +1069,8 @@ function CameraContent() {
       estimated_sodium_mg: calculatedTotals.sodium_mg,
       estimated_carbs_g: calculatedTotals.carbs_g,
       estimated_protein_g: calculatedTotals.protein_g,
+      nutrients: calculatedTotals.nutrients,
+      estimated_nutrients: calculatedTotals.nutrients,
     });
 
     // Request notification permission for the 30-min reminder
@@ -759,7 +1088,7 @@ function CameraContent() {
       <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/60 bg-white/15 text-white backdrop-blur-md active:scale-90 transition-transform">
         <Upload className="w-5 h-5" />
       </span>
-      <span className="text-[11px] font-bold text-white">Upload</span>
+      <span className="text-[11px] font-bold text-white">{language === 'th' ? 'อัปโหลด' : 'Upload'}</span>
       <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
     </label>
   );
@@ -811,7 +1140,7 @@ function CameraContent() {
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-stone-900 text-stone-300">
                   <CameraIcon className="w-12 h-12 text-stone-500 mb-3" />
-                  <p className="text-xs">Camera feed unavailable or stopped.</p>
+                  <p className="text-xs">{language === 'th' ? 'ไม่สามารถเชื่อมต่อกล้องได้ หรือกล้องหยุดทำงาน' : 'Camera feed unavailable or stopped.'}</p>
                 </div>
               )}
 
@@ -824,7 +1153,7 @@ function CameraContent() {
                   }`}
               >
                 <span className="text-[11px] font-bold text-white/80 bg-stone-900/60 backdrop-blur-xs px-3 py-1 rounded-full uppercase tracking-wider">
-                  Align Plate Here
+                  {language === 'th' ? 'จัดจานอาหารให้อยู่ในกรอบ' : 'Align Plate Here'}
                 </span>
               </div>
 
@@ -832,28 +1161,7 @@ function CameraContent() {
               {analysisResult && (
                 <div className="absolute inset-0 pointer-events-none z-20">
                   {(() => {
-                    const plateEllipse = mapPlateToEllipse(analysisResult.plate, analysisImageAspectRatio, frameAspect);
-                    const shapes = analysisResult.zones.flatMap((zone) => {
-                      const shape = mapZoneToCoverFrame(zone, analysisImageAspectRatio, frameAspect);
-                      return shape ? [{ zone, shape }] : [];
-                    });
-
-                    // Place each bubble at its polygon's top; push it down if it would sit on a previous bubble.
-                    const placed: { x: number; y: number }[] = [];
-                    const bubbles = shapes.map(({ shape }) => {
-                      let x = Math.min(74, Math.max(26, shape.anchorX));
-                      let y = Math.max(shape.anchorY, 14);
-                      if (plateEllipse) {
-                        // keep the bubble over the bowl, not the table
-                        x = Math.min(plateEllipse.cx + plateEllipse.rx * 0.5, Math.max(plateEllipse.cx - plateEllipse.rx * 0.5, x));
-                        y = Math.min(plateEllipse.cy + plateEllipse.ry * 0.6, Math.max(plateEllipse.cy - plateEllipse.ry * 0.6, y));
-                      }
-                      while (placed.some((q) => Math.abs(q.x - x) < 50 && Math.abs(q.y - y) < 11) && y < 80) {
-                        y += 11;
-                      }
-                      placed.push({ x, y });
-                      return { x, y };
-                    });
+                    const { plateEllipse, shapes, initialBubbles } = overlayData;
 
                     const shapeColors = {
                       mint: 'stroke-emerald-400 fill-emerald-500/10',
@@ -897,15 +1205,21 @@ function CameraContent() {
                           </g>
                         </svg>
 
-                        {/* Short speech bubble: wraps, never wider than the screen */}
+                        {/* Short speech bubble: portion tip with food name (no nutrient text) */}
                         <div
-                          className="absolute w-max max-w-[58%] -translate-x-1/2 -translate-y-full"
-                          style={{ left: `${bubbles[i].x}%`, top: `${bubbles[i].y}%` }}
+                          ref={(el) => {
+                            bubbleRefs.current[zone.id] = el;
+                          }}
+                          className="absolute w-max max-w-[58%] -translate-x-1/2 -translate-y-full transition-[left,top] duration-150 ease-out"
+                          style={{
+                            left: `${(resolvedBubbles[zone.id] ?? initialBubbles[zone.id]).x}%`,
+                            top: `${(resolvedBubbles[zone.id] ?? initialBubbles[zone.id]).y}%`,
+                          }}
                         >
                           <div
-                            className={`line-clamp-2 break-words text-center text-[11px] leading-tight font-black px-2.5 py-1 rounded-2xl shadow-lg border ${bubbleColors[zone.color]}`}
+                            className={`line-clamp-2 break-words text-center text-[15px] sm:text-base leading-snug font-black px-3.5 py-1.5 rounded-2xl shadow-lg border-2 ${bubbleColors[zone.color]}`}
                           >
-                            {portionAdvice(zone)}
+                            {portionAdvice(zone, language)}
                           </div>
                         </div>
                       </React.Fragment>
@@ -916,11 +1230,11 @@ function CameraContent() {
             </div>
 
             {/* Top Toolbar overlay on screen */}
-            <div className="relative z-30 p-3 sm:pt-10 flex flex-col gap-2 text-white">
+            <div ref={topToolbarRef} className="relative z-30 p-3 sm:pt-10 flex flex-col gap-2 text-white">
               {/* Row 1: status, date, camera on/off */}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold bg-stone-900/70 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/20 whitespace-nowrap">
-                  {isCameraActive ? '🔴 Live Lens' : isCaptured ? '🖼️ Your Photo' : '📸 Plate Mockup'}
+                  {isCameraActive ? t.camera.liveLens : isCaptured ? t.camera.yourPhoto : t.camera.plateMockup}
                 </span>
 
                 <div
@@ -936,7 +1250,7 @@ function CameraContent() {
                     type="button"
                     onClick={stopCamera}
                     className="p-2 rounded-full bg-stone-900/70 hover:bg-stone-800 text-white border border-white/20 transition-colors cursor-pointer"
-                    title="Stop Camera"
+                    title={t.camera.stopCamera}
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
@@ -946,7 +1260,7 @@ function CameraContent() {
                     onClick={startCamera}
                     className="flex items-center gap-1 text-[11px] font-bold bg-emerald-500 hover:bg-emerald-600 px-2.5 py-1 rounded-full text-white shadow-md transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <CameraIcon className="w-3.5 h-3.5" /> Start Camera
+                    <CameraIcon className="w-3.5 h-3.5" /> {t.camera.startCamera}
                   </button>
                 )}
               </div>
@@ -965,7 +1279,7 @@ function CameraContent() {
                       }`}
                     >
                       <span>{type.icon}</span>
-                      <span className="truncate">{type.label}</span>
+                      <span className="truncate">{t.camera.meals[type.id] || type.label}</span>
                     </button>
                   );
                 })}
@@ -975,7 +1289,7 @@ function CameraContent() {
                 <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-bold">Camera Access Notice</p>
+                    <p className="font-bold">{t.camera.cameraErrorTitle}</p>
                     <p className="text-amber-800/90 mt-0.5">{cameraError}</p>
                   </div>
                 </div>
@@ -983,13 +1297,13 @@ function CameraContent() {
             </div>
 
             {/* Bottom Actions Overlay on screen */}
-            <div className="relative z-30 p-4 pb-6 bg-gradient-to-t from-stone-950/95 via-stone-950/70 to-transparent">
+            <div ref={bottomOverlayRef} className="relative z-30 p-4 pb-6 bg-gradient-to-t from-stone-950/95 via-stone-950/70 to-transparent">
               {isAnalyzing ? (
                 <div className="flex flex-col items-center justify-center py-4 text-center">
                   <Mascot expression="thinking" size="sm" />
                   <p className="text-xs font-bold text-white mt-2 flex items-center gap-1.5">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-                    Pal is analyzing your portions...
+                    {t.camera.analyzingMeal}
                   </p>
                 </div>
               ) : analysisError ? (
@@ -1005,7 +1319,7 @@ function CameraContent() {
                     onClick={handleAnalyze}
                     className="flex w-full items-center justify-center gap-2 rounded-full bg-emerald-500 py-2 text-xs font-bold text-white hover:bg-emerald-600"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" /> Try Again
+                    <RefreshCw className="h-3.5 w-3.5" /> {t.camera.tryAgain}
                   </button>
                 </div>
               ) : analysisResult ? (
@@ -1024,11 +1338,11 @@ function CameraContent() {
                             </h4>
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100/80 text-emerald-800">
                               {MEAL_TYPES.find((t) => t.id === mealType)?.icon}{' '}
-                              {MEAL_TYPES.find((t) => t.id === mealType)?.label}
+                              {t.camera.meals[mealType] || mealType}
                             </span>
                           </div>
                           <span className="text-[11px] font-semibold text-emerald-700">
-                            Portion Score: {calculatedTotals.portionScore} / 10
+                            {t.camera.portionScoreValue} {calculatedTotals.portionScore} / 10
                           </span>
                         </div>
                       </div>
@@ -1054,7 +1368,7 @@ function CameraContent() {
                       }}
                       className="px-3 py-2.5 rounded-full bg-stone-800 text-stone-300 text-xs font-bold hover:bg-stone-700 transition-colors cursor-pointer"
                     >
-                      Rescan
+                      {t.camera.retake}
                     </button>
                     <button
                       type="button"
@@ -1064,11 +1378,11 @@ function CameraContent() {
                     >
                       {isLogged ? (
                         <>
-                          <CheckCircle className="w-4 h-4" /> Logged! Redirecting...
+                          <CheckCircle className="w-4 h-4" /> {t.camera.loggedSuccess}
                         </>
                       ) : (
                         <>
-                          Log This Meal <ArrowRight className="w-4 h-4" />
+                          {t.camera.logThisMeal} <ArrowRight className="w-4 h-4" />
                         </>
                       )}
                     </button>
@@ -1090,7 +1404,7 @@ function CameraContent() {
                         >
                           <span className="block w-full h-full rounded-full bg-white" />
                         </button>
-                        <span className="text-xs font-bold text-white whitespace-nowrap">Tap to take photo</span>
+                        <span className="text-xs font-bold text-white whitespace-nowrap">{t.camera.takePhoto}</span>
                       </>
                     ) : (
                       <>
@@ -1102,7 +1416,7 @@ function CameraContent() {
                         >
                           <Sparkles className="w-7 h-7" />
                         </button>
-                        <span className="text-xs font-bold text-white whitespace-nowrap">Tap to scan plate</span>
+                        <span className="text-xs font-bold text-white whitespace-nowrap">{t.camera.scanMeal}</span>
                       </>
                     )}
                   </div>
@@ -1118,7 +1432,7 @@ function CameraContent() {
                         <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/60 bg-white/15 text-white backdrop-blur-md active:scale-90 transition-transform">
                           <RotateCcw className="w-5 h-5" />
                         </span>
-                        <span className="text-[11px] font-bold text-white">Retake</span>
+                        <span className="text-[11px] font-bold text-white">{t.camera.retake}</span>
                       </button>
                     )}
                   </div>
@@ -1136,13 +1450,13 @@ function CameraContent() {
               <div className="flex items-start justify-between gap-3 border-b border-stone-200/80 pb-3">
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200 mb-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" /> AI Food Verification
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" /> {t.camera.verificationBadge}
                   </div>
                   <h3 className="text-base sm:text-lg font-black text-stone-900 tracking-tight">
-                    Verify & Adjust Detected Foods
+                    {t.camera.verifyFoodsTitle}
                   </h3>
                   <p className="text-xs text-stone-600">
-                    Confirm ingredients or pick alternatives. Portion edits update nutrition automatically.
+                    {t.camera.verifyFoodsSubtitle}
                   </p>
                 </div>
 
@@ -1151,7 +1465,7 @@ function CameraContent() {
                     <Flame className="w-3.5 h-3.5" /> {calculatedTotals.calories} kcal
                   </span>
                   <span className="text-[10px] text-stone-500 block">
-                    Score: {calculatedTotals.portionScore}/10
+                    {t.home.score}: {calculatedTotals.portionScore}/10
                   </span>
                 </div>
               </div>
@@ -1164,11 +1478,10 @@ function CameraContent() {
                   const currentName = zone.userConfirmedName || zone.name;
                   const isOtherMode = isOtherActive[zone.id];
 
-                  const categoryBadges = {
-                    veggies: { label: 'Veggies 🥦', bg: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-                    protein: { label: 'Protein 🍗', bg: 'bg-orange-50 text-orange-800 border-orange-200' },
-                    carbs: { label: 'Carbs 🍚', bg: 'bg-amber-50 text-amber-800 border-amber-200' },
-                  };
+                  const presentNutrients = getPresentNutrients(zone, {
+                    language,
+                    context: 'foodBadge',
+                  });
 
                   return (
                     <div
@@ -1179,18 +1492,15 @@ function CameraContent() {
                           : 'bg-stone-50/80 border-stone-200 hover:border-emerald-200'
                       }`}
                     >
-                      {/* Top row: Name, Category Pill, Confidence Badge, Edit button */}
+                      {/* Top row: Name, Edited Badge, Confidence Badge, Edit button */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${categoryBadges[zone.category].bg}`}>
-                            {categoryBadges[zone.category].label}
-                          </span>
-                          <span className="text-sm font-black text-stone-900">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm sm:text-base font-black text-stone-900">
                             {currentName}
                           </span>
                           {zone.isUserEdited && (
                             <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/70 px-1.5 py-0.5 rounded-md">
-                              Edited ✓
+                              {t.camera.editedBadge}
                             </span>
                           )}
                         </div>
@@ -1198,11 +1508,11 @@ function CameraContent() {
                         <div className="flex items-center gap-1.5">
                           {isUncertain ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
-                              <ShieldAlert className="w-3 h-3 text-amber-600" /> Uncertain Match
+                              <ShieldAlert className="w-3 h-3 text-amber-600" /> {t.camera.uncertainMatch}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100/60 border border-emerald-200 px-2 py-0.5 rounded-full">
-                              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Confident
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> {t.camera.confidentMatch}
                             </span>
                           )}
 
@@ -1212,7 +1522,7 @@ function CameraContent() {
                               type="button"
                               onClick={() => setEditingZoneId(isEditing ? null : zone.id)}
                               className="p-1 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-200 transition-colors cursor-pointer"
-                              title="Change food item"
+                              title={t.camera.chooseAlternative}
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
@@ -1220,13 +1530,28 @@ function CameraContent() {
                         </div>
                       </div>
 
+                      {/* Multi-Nutrient Badges with Exact Amounts */}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {presentNutrients.map((item) => (
+                          <span
+                            key={item.def.key}
+                            className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-xl border ${item.def.badgeClass}`}
+                          >
+                            <span>{item.label}</span>
+                            <span className="font-black">
+                              {item.value} {item.unit}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+
                       {/* If Uncertain OR User clicked Edit: Show selectable alternatives & custom other input */}
                       {(isUncertain || isEditing) && (
                         <div className="mt-2.5 pt-2 border-t border-stone-200/60 space-y-2">
                           <p className="text-[11px] font-bold text-stone-600">
                             {isUncertain
-                              ? 'AI is uncertain about this item. Please select the correct food:'
-                              : 'Select alternative or enter custom name:'}
+                              ? t.camera.uncertainPrompt
+                              : t.camera.selectAlternativePrompt}
                           </p>
 
                           {/* Alternative Pills */}
@@ -1262,7 +1587,7 @@ function CameraContent() {
                                   : 'bg-sky-50 text-sky-800 border-sky-300 hover:bg-sky-100'
                               }`}
                             >
-                              + Other (Custom)
+                              {t.camera.otherCustomBtn}
                             </button>
                           </div>
 
@@ -1271,7 +1596,7 @@ function CameraContent() {
                             <div className="flex items-center gap-2 pt-1 animate-fadeIn">
                               <input
                                 type="text"
-                                placeholder="Type custom food name (e.g. Fried Fish, Tofu Katsu)..."
+                                placeholder={t.camera.customPlaceholder}
                                 value={customFoodInputs[zone.id] || ''}
                                 onChange={(e) =>
                                   setCustomFoodInputs((prev) => ({ ...prev, [zone.id]: e.target.value }))
@@ -1295,7 +1620,7 @@ function CameraContent() {
                                 }}
                                 className="text-xs font-bold px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white transition-colors disabled:opacity-40 cursor-pointer"
                               >
-                                Apply
+                                {t.camera.applyBtn}
                               </button>
                             </div>
                           )}
@@ -1306,10 +1631,10 @@ function CameraContent() {
                       <div className="mt-3 pt-2.5 border-t border-stone-200/60">
                         <div className="flex items-center justify-between text-xs mb-1">
                           <span className="font-bold text-stone-700 flex items-center gap-1">
-                            <Sliders className="w-3 h-3 text-stone-500" /> Estimated Portion:
+                            <Sliders className="w-3 h-3 text-stone-500" /> {t.camera.estimatedPortionLabel}
                           </span>
                           <span className="font-extrabold text-stone-900 bg-white px-2 py-0.5 rounded-md border border-stone-200">
-                            {zone.actualRatio}% of plate (~{zone.estimatedGrams || Math.round(zone.actualRatio * 3.5)}g)
+                            {zone.actualRatio}% {t.camera.ofPlate} (~{zone.estimatedGrams || Math.round(zone.actualRatio * 3.5)}{t.common.grams})
                           </span>
                         </div>
 
@@ -1329,13 +1654,123 @@ function CameraContent() {
                         </div>
 
                         <div className="flex items-center justify-between mt-1 text-[11px] text-stone-500">
-                          <span>~{zone.calories} kcal • Na {zone.sodium_mg}mg</span>
-                          <span className="text-emerald-700 font-semibold">Updates nutrition instantly ✓</span>
+                          <span>{t.camera.detectedNutrientsLabel}: {presentNutrients.length}</span>
+                          <span className="text-emerald-700 font-semibold">{t.camera.updatesInstantly}</span>
                         </div>
                       </div>
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Meal Result Report Summary */}
+              <div className="rounded-2xl border-2 border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-sky-50/60 p-4 space-y-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200 mb-1">
+                      <ClipboardList className="w-3.5 h-3.5 text-emerald-700" /> {t.camera.resultReportBadge}
+                    </div>
+                    <h4 className="text-base font-black text-stone-900">
+                      {t.camera.resultReportTitle}
+                    </h4>
+                    <p className="text-xs text-stone-600">
+                      {t.camera.resultReportSubtitle}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border-2 border-emerald-300 text-emerald-800 text-xs font-black shadow-2xs">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                    <span>{calculatedTotals.portionScore} / 10</span>
+                  </div>
+                </div>
+
+                {/* Total Dish Nutrients (Full Plate) */}
+                <div>
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-stone-500 mb-2">
+                    {t.camera.nutrientTotalsTitle}
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {getPresentNutrients(
+                      { nutrients: calculatedTotals.nutrients },
+                      {
+                        language,
+                        context: 'report',
+                        includeZero: true,
+                      }
+                    ).map((item) => (
+                      <div
+                        key={item.def.key}
+                        className={`rounded-xl border px-3 py-2 flex flex-col justify-between ${item.def.badgeClass}`}
+                      >
+                        <span className="text-[11px] font-bold opacity-85">{item.label}</span>
+                        <span className="text-base font-black tracking-tight mt-0.5">
+                          {item.value.toLocaleString()} <span className="text-xs font-bold">{item.unit}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Real-Time Recommended Portion Nutrients */}
+                <div className="rounded-xl border-2 border-emerald-200/90 bg-emerald-50/60 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-2">
+                    <p className="text-[11px] font-black uppercase tracking-wider text-emerald-800">
+                      ✨ {t.camera.recommendedPortionTitle}
+                    </p>
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      {t.camera.recommendedPortionHint}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {getPresentNutrients(
+                      { nutrients: calculatedTotals.recommendedNutrients },
+                      {
+                        language,
+                        context: 'report',
+                        includeZero: true,
+                      }
+                    ).map((item) => (
+                      <div
+                        key={item.def.key}
+                        className="rounded-xl border border-emerald-200 bg-white px-3 py-2 flex flex-col justify-between shadow-2xs"
+                      >
+                        <span className="text-[11px] font-bold text-stone-600">{item.label}</span>
+                        <span className="text-base font-black tracking-tight text-emerald-900 mt-0.5">
+                          {item.value.toLocaleString()} <span className="text-xs font-bold text-emerald-700">{item.unit}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* AI Feedback & Recommendations */}
+                {(analysisResult.friendlyFeedback || (analysisResult.recommendations && analysisResult.recommendations.length > 0)) && (
+                  <div className="space-y-2 pt-1 border-t border-emerald-200/70">
+                    {analysisResult.friendlyFeedback && (
+                      <div className="rounded-xl bg-white/90 border border-stone-200 p-2.5 text-xs text-stone-700 flex items-start gap-2">
+                        <Sparkles className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-extrabold text-stone-900 block">{t.camera.aiFeedbackTitle}</span>
+                          <p className="mt-0.5 leading-relaxed">{analysisResult.friendlyFeedback}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {analysisResult.recommendations && analysisResult.recommendations.length > 0 && (
+                      <div className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-2.5 text-xs text-amber-950">
+                        <div className="flex items-center gap-1.5 font-extrabold mb-1">
+                          <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
+                          <span>{t.camera.recommendationsTitle}</span>
+                        </div>
+                        <ul className="list-disc list-inside space-y-0.5 text-amber-900/90">
+                          {analysisResult.recommendations.map((rec, idx) => (
+                            <li key={idx}>{rec}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Primary Action Button */}
@@ -1348,16 +1783,16 @@ function CameraContent() {
                 >
                   {isLogged ? (
                     <>
-                      <CheckCircle className="w-4 h-4" /> Logging & Redirecting...
+                      <CheckCircle className="w-4 h-4" /> {t.camera.loggingRedirecting}
                     </>
                   ) : (
                     <>
-                      Confirm Foods & Log Meal ({calculatedTotals.calories} kcal) <ArrowRight className="w-4 h-4" />
+                      {t.camera.confirmFoodsAndLog} ({calculatedTotals.calories} {t.common.calories}) <ArrowRight className="w-4 h-4" />
                     </>
                   )}
                 </button>
                 <p className="text-center text-[11px] text-stone-500 mt-1.5">
-                  Meal will be logged with pending intake confirmation so you can track what you actually eat.
+                  {t.camera.pendingLogFooter}
                 </p>
               </div>
             </Card>
@@ -1368,16 +1803,21 @@ function CameraContent() {
   );
 }
 
+function CameraFallback() {
+  const { language } = useTranslation();
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-3">
+      <RefreshCw className="w-8 h-8 text-emerald-500 animate-spin" />
+      <p className="text-sm font-semibold text-stone-500">
+        {language === 'th' ? 'กำลังโหลดกล้อง Magic Plate...' : 'Loading Magic Plate Vision...'}
+      </p>
+    </div>
+  );
+}
+
 export default function CameraPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-3">
-          <RefreshCw className="w-8 h-8 text-emerald-500 animate-spin" />
-          <p className="text-sm font-semibold text-stone-500">Loading Magic Plate Vision...</p>
-        </div>
-      }
-    >
+    <Suspense fallback={<CameraFallback />}>
       <CameraContent />
     </Suspense>
   );

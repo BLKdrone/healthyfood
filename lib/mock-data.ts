@@ -17,6 +17,8 @@ export interface FoodComponent {
   sodium_mg: number;
   carbs_g: number;
   protein_g: number;
+  /** Extensible nutrient map keyed by NutrientKey (e.g. calories, protein_g, carbs_g, sodium_mg, plus future keys) */
+  nutrients?: Record<string, number>;
 }
 
 export interface Meal {
@@ -42,6 +44,9 @@ export interface Meal {
   estimated_sodium_mg?: number;
   estimated_carbs_g?: number;
   estimated_protein_g?: number;
+  /** Extensible meal-level nutrient totals and pre-intake estimates */
+  nutrients?: Record<string, number>;
+  estimated_nutrients?: Record<string, number>;
 }
 
 export interface DailyTargets {

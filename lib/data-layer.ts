@@ -16,6 +16,7 @@ import {
   type FoodComponent,
 } from './mock-data';
 import { scheduleIntakeReminder, cancelIntakeReminder } from './notifications';
+import { extractNutrientMap, scaleNutrientMap, sumNutrientMaps } from './nutrition/nutrients';
 
 export interface StreakInfo {
   currentStreak: number;
@@ -215,6 +216,8 @@ export const DataLayer = {
     const estimated_sodium_mg = meal.estimated_sodium_mg ?? meal.sodium_mg;
     const estimated_carbs_g = meal.estimated_carbs_g ?? meal.carbs_g;
     const estimated_protein_g = meal.estimated_protein_g ?? meal.protein_g;
+    const nutrients = extractNutrientMap(meal);
+    const estimated_nutrients = meal.estimated_nutrients ?? nutrients;
 
     const newMeal: Meal = {
       ...meal,
@@ -227,6 +230,8 @@ export const DataLayer = {
       estimated_sodium_mg,
       estimated_carbs_g,
       estimated_protein_g,
+      nutrients,
+      estimated_nutrients,
     };
 
     if (newMeal.status === 'pending_intake') {
@@ -379,33 +384,28 @@ export const DataLayer = {
       return {
         ...c,
         actualIntakePercent: intake,
+        nutrients: extractNutrientMap(c),
       };
     });
 
-    let actualCalories = 0;
-    let actualSodium = 0;
-    let actualCarbs = 0;
-    let actualProtein = 0;
+    let actualNutrients: Record<string, number> = {};
 
     if (components.length > 0) {
-      actualCalories = Math.round(
-        components.reduce((sum, c) => sum + (c.calories * ((c.actualIntakePercent ?? 100) / 100)), 0)
-      );
-      actualSodium = Math.round(
-        components.reduce((sum, c) => sum + (c.sodium_mg * ((c.actualIntakePercent ?? 100) / 100)), 0)
-      );
-      actualCarbs = Math.round(
-        components.reduce((sum, c) => sum + (c.carbs_g * ((c.actualIntakePercent ?? 100) / 100)), 0)
-      );
-      actualProtein = Math.round(
-        components.reduce((sum, c) => sum + (c.protein_g * ((c.actualIntakePercent ?? 100) / 100)), 0)
+      actualNutrients = sumNutrientMaps(
+        components.map((c) => scaleNutrientMap(c, (c.actualIntakePercent ?? 100) / 100))
       );
     } else {
       const avgIntake = Object.values(componentIntakes)[0] ?? 100;
-      actualCalories = Math.round((targetMeal.estimated_calories || targetMeal.calories) * (avgIntake / 100));
-      actualSodium = Math.round((targetMeal.estimated_sodium_mg || targetMeal.sodium_mg) * (avgIntake / 100));
-      actualCarbs = Math.round((targetMeal.estimated_carbs_g || targetMeal.carbs_g) * (avgIntake / 100));
-      actualProtein = Math.round((targetMeal.estimated_protein_g || targetMeal.protein_g) * (avgIntake / 100));
+      actualNutrients = scaleNutrientMap(
+        {
+          calories: targetMeal.estimated_calories || targetMeal.calories,
+          sodium_mg: targetMeal.estimated_sodium_mg || targetMeal.sodium_mg,
+          carbs_g: targetMeal.estimated_carbs_g || targetMeal.carbs_g,
+          protein_g: targetMeal.estimated_protein_g || targetMeal.protein_g,
+          nutrients: targetMeal.estimated_nutrients || targetMeal.nutrients,
+        },
+        avgIntake / 100
+      );
     }
 
     const updatedMeal: Meal = {
@@ -413,10 +413,11 @@ export const DataLayer = {
       status: 'intake_confirmed',
       intake_confirmed_at: new Date().toISOString(),
       components,
-      calories: actualCalories,
-      sodium_mg: actualSodium,
-      carbs_g: actualCarbs,
-      protein_g: actualProtein,
+      calories: actualNutrients.calories ?? 0,
+      sodium_mg: actualNutrients.sodium_mg ?? 0,
+      carbs_g: actualNutrients.carbs_g ?? 0,
+      protein_g: actualNutrients.protein_g ?? 0,
+      nutrients: actualNutrients,
     };
 
     // Cancel 30-min reminder

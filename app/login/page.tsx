@@ -10,12 +10,12 @@ import { isSupabaseConfigured } from '@/lib/supabase/client';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
 import type { Profile, Meal } from '@/lib/mock-data';
 import { login, signup, logout } from './actions';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
 import {
   Lock,
   Mail,
-  ArrowRight,
   Database,
-  Sparkles,
   CheckCircle,
   AlertCircle,
   LogOut,
@@ -25,10 +25,8 @@ import {
   User,
   Edit3,
   ShieldCheck,
-  RefreshCw,
   Trophy,
   Star,
-  Clock,
   Zap,
 } from 'lucide-react';
 
@@ -41,6 +39,7 @@ const MASCOT_AVATARS: { id: MascotExpression; label: string; emoji: string }[] =
 
 export default function LoginPage() {
   const router = useRouter();
+  const { t, language } = useTranslation();
   const [isConfigured, setIsConfigured] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(false);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
@@ -83,7 +82,7 @@ export default function LoginPage() {
         setIsError(true);
         setAuthMessage(result.error);
       } else if (mode === 'signup') {
-        setAuthMessage('Account created! Please check your email or log in.');
+        setAuthMessage(language === 'th' ? 'สร้างบัญชีแล้ว! กรุณาตรวจสอบอีเมลหรือเข้าสู่ระบบ' : 'Account created! Please check your email or log in.');
         setIsError(false);
       } else {
         await loadAccountData();
@@ -98,23 +97,26 @@ export default function LoginPage() {
   };
 
   const handleSaveName = async () => {
-    if (!editName.trim()) return;
+    if (!editName.trim() || !profile) return;
     const updated = await DataLayer.updateProfile({ display_name: editName.trim() });
     setProfile(updated);
     setIsEditingName(false);
-    fireConfetti({ particleCount: 20 });
+    fireConfetti({ particleCount: 15 });
   };
 
   const handleSelectAvatarMascot = async (mascot: MascotExpression) => {
+    if (!profile) return;
     const updated = await DataLayer.updateProfile({ avatar_mascot: mascot });
     setProfile(updated);
-    fireConfetti({ particleCount: 20 });
   };
 
   const handleEquipFreeze = async () => {
-    const updated = await DataLayer.equipStreakFreeze();
+    if (!profile || profile.streak_freezes >= 2) return;
+    const updated = await DataLayer.updateProfile({
+      streak_freezes: Math.min(2, profile.streak_freezes + 1),
+    });
     setProfile(updated);
-    fireConfetti({ particleCount: 25 });
+    fireConfetti();
   };
 
   const handleSwitchProfile = async (profileId: string) => {
@@ -152,9 +154,43 @@ export default function LoginPage() {
   const xpProgress = profile ? ((profile.xp % 250) / 250) * 100 : 0;
   const demoProfiles = DataLayer.getDemoProfiles();
 
+  const getBadgeTitle = (badgeId: string, fallback: string) => {
+    if (language !== 'th') return fallback;
+    const map: Record<string, string> = {
+      'b-first-plate': 'จานแรกเริ่มต้น',
+      'b-veg-champ': 'แชมป์ผัก 50%',
+      'b-sodium-hero': 'ฮีโร่คุมโซเดียม',
+      'b-3day-streak': 'สตรีค 3 วันติด',
+      'b-water-master': 'เซียนดื่มน้ำ',
+      'b-early-bird': 'มื้อเช้าสุขภาพดี',
+    };
+    return map[badgeId] || fallback;
+  };
+
+  const getBadgeDesc = (badgeId: string, fallback: string) => {
+    if (language !== 'th') return fallback;
+    const map: Record<string, string> = {
+      'b-first-plate': 'สแกนจานอาหารมื้อแรกผ่านกล้อง Magic Plate',
+      'b-veg-champ': 'จัดสัดส่วนผักได้ตามเป้า 50% ต่อเนื่อง 3 มื้อ',
+      'b-sodium-hero': 'คุมโซเดียมรวมประจำวันไม่เกิน 1,800 มก.',
+      'b-3day-streak': 'บันทึกมื้ออาหารต่อเนื่องครบ 3 วัน',
+      'b-water-master': 'ดื่มน้ำครบ 8 แก้วในหนึ่งวัน',
+      'b-early-bird': 'บันทึกอาหารเช้าก่อน 9:00 น.',
+    };
+    return map[badgeId] || fallback;
+  };
+
   return (
     <div className="max-w-xl mx-auto space-y-6 animate-fadeIn py-2 sm:py-4">
-      {/* Duolingo-Style Header Profile Card */}
+      {/* Language Switcher bar in profile page */}
+      <div className="flex items-center justify-between bg-white rounded-2xl border-2 border-stone-200/90 p-3 px-4 shadow-xs">
+        <span className="text-xs font-bold text-stone-700">
+          {language === 'th' ? 'เปลี่ยนภาษาของเว็บไซต์' : 'Select Website Language'}
+        </span>
+        <LanguageSwitcher />
+      </div>
+
+      {/* Header Profile Card */}
       {profile && (
         <Card variant="white" className="p-5 sm:p-6 relative overflow-hidden border-2 border-stone-200/90 shadow-sm">
           {/* Header row: Avatar, Name, League */}
@@ -181,16 +217,16 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={handleSaveName}
-                      className="px-3 py-1 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+                      className="px-3 py-1 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
                     >
-                      Save
+                      {t.common.save}
                     </button>
                     <button
                       type="button"
                       onClick={() => setIsEditingName(false)}
-                      className="px-2 py-1 text-xs text-stone-500 hover:text-stone-700"
+                      className="px-2 py-1 text-xs text-stone-500 hover:text-stone-700 cursor-pointer"
                     >
-                      Cancel
+                      {t.common.cancel}
                     </button>
                   </div>
                 ) : (
@@ -201,8 +237,8 @@ export default function LoginPage() {
                     <button
                       type="button"
                       onClick={() => setIsEditingName(true)}
-                      className="p-1 rounded-lg hover:bg-stone-100 text-stone-400 hover:text-stone-700 transition-colors"
-                      title="Edit Display Name"
+                      className="p-1 rounded-lg hover:bg-stone-100 text-stone-400 hover:text-stone-700 transition-colors cursor-pointer"
+                      title={t.login.editName}
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
@@ -211,25 +247,25 @@ export default function LoginPage() {
 
                 <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-black border border-amber-300 self-center sm:self-auto">
                   <Trophy className="w-3 h-3 text-amber-600" />
-                  <span>{profile.league} League</span>
+                  <span>{profile.league} {t.login.league}</span>
                 </div>
               </div>
 
               <p className="text-xs text-stone-500">
-                {profile.email} • Joined {profile.joined_date}
+                {profile.email} • {profile.joined_date}
               </p>
 
               {/* Avatar Mascot Selector */}
               <div className="pt-2 flex items-center justify-center sm:justify-start gap-1.5">
                 <span className="text-[10px] font-bold uppercase text-stone-400 mr-1">
-                  Mascot:
+                  {t.login.avatarLabel}:
                 </span>
                 {MASCOT_AVATARS.map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => handleSelectAvatarMascot(m.id)}
-                    className={`px-2 py-1 rounded-xl text-xs font-bold transition-all ${
+                    className={`px-2 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       profile.avatar_mascot === m.id
                         ? 'bg-emerald-100 text-emerald-900 border-2 border-emerald-400 scale-105 shadow-xs'
                         : 'bg-stone-100 text-stone-600 hover:bg-stone-200/80 border border-stone-200'
@@ -243,7 +279,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {/* Duolingo Stats Grid (Streak, XP, Level, Freeze) */}
+          {/* Stats Grid (Streak, XP, Level, Freeze) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-5 pt-4 border-t border-stone-100">
             {/* Streak Card */}
             <button
@@ -257,14 +293,14 @@ export default function LoginPage() {
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[11px] font-bold uppercase text-orange-600 flex items-center gap-1">
                   <Flame className="w-3.5 h-3.5 fill-orange-400 text-orange-600 group-hover:scale-110 transition-transform" />
-                  Streak
+                  {t.login.streak}
                 </span>
                 <span className="text-[10px] font-bold text-orange-700 bg-orange-200/60 px-1.5 py-0.2 rounded-full">
                   {streakInfo?.isLoggedToday ? 'Active 🔥' : 'Pending ⏳'}
                 </span>
               </div>
               <div className="text-xl font-black text-orange-950">
-                {streakInfo?.currentStreak ?? profile.streak_count} <span className="text-xs font-bold text-orange-700">Days</span>
+                {streakInfo?.currentStreak ?? profile.streak_count} <span className="text-xs font-bold text-orange-700">{t.common.days}</span>
               </div>
             </button>
 
@@ -272,7 +308,7 @@ export default function LoginPage() {
             <div className="p-3 rounded-2xl bg-amber-50/80 border-2 border-amber-200 text-left">
               <span className="text-[11px] font-bold uppercase text-amber-700 flex items-center gap-1 mb-1">
                 <Zap className="w-3.5 h-3.5 fill-amber-400 text-amber-600" />
-                Total XP
+                {t.login.totalXp}
               </span>
               <div className="text-xl font-black text-amber-950">
                 {profile.xp} <span className="text-xs font-bold text-amber-700">XP</span>
@@ -289,7 +325,7 @@ export default function LoginPage() {
             <div className="p-3 rounded-2xl bg-emerald-50/80 border-2 border-emerald-200 text-left">
               <span className="text-[11px] font-bold uppercase text-emerald-700 flex items-center gap-1 mb-1">
                 <Award className="w-3.5 h-3.5 text-emerald-600" />
-                Rank
+                {t.login.level}
               </span>
               <div className="text-base font-black text-emerald-950 truncate">
                 Lv. {profile.level}
@@ -304,7 +340,7 @@ export default function LoginPage() {
               <div>
                 <span className="text-[11px] font-bold uppercase text-sky-700 flex items-center gap-1 mb-1">
                   <Snowflake className="w-3.5 h-3.5 text-sky-600" />
-                  Freezes
+                  {t.login.freezeStreak}
                 </span>
                 <div className="text-base font-black text-sky-950">
                   {profile.streak_freezes} / 2
@@ -316,11 +352,11 @@ export default function LoginPage() {
                   onClick={handleEquipFreeze}
                   className="text-[10px] font-extrabold text-white bg-sky-500 hover:bg-sky-600 px-2 py-0.5 rounded-full transition-all text-center mt-1 cursor-pointer"
                 >
-                  + Equip Freeze
+                  {t.login.useFreeze}
                 </button>
               ) : (
                 <span className="text-[10px] font-bold text-sky-700 mt-1 flex items-center gap-0.5">
-                  <ShieldCheck className="w-3 h-3" /> Protected
+                  <ShieldCheck className="w-3 h-3" /> {t.login.freezeActive}
                 </span>
               )}
             </div>
@@ -328,18 +364,18 @@ export default function LoginPage() {
         </Card>
       )}
 
-      {/* Duolingo Achievements / Badges Shelf */}
+      {/* Achievements / Badges Shelf */}
       {profile && (
         <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
               <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">
-                Achievements & Badges
+                {t.streakModal.badgesTitle}
               </h3>
             </div>
             <span className="text-xs font-bold text-stone-500">
-              {profile.badges.filter((b) => b.unlocked).length} / {profile.badges.length} Unlocked
+              {profile.badges.filter((b) => b.unlocked).length} / {profile.badges.length}
             </span>
           </div>
 
@@ -360,9 +396,9 @@ export default function LoginPage() {
                 >
                   {badge.unlocked ? badge.icon : '🔒'}
                 </div>
-                <h4 className="text-xs font-bold text-stone-900 line-clamp-1">{badge.title}</h4>
+                <h4 className="text-xs font-bold text-stone-900 line-clamp-1">{getBadgeTitle(badge.id, badge.title)}</h4>
                 <p className="text-[10px] text-stone-500 line-clamp-2 mt-0.5 leading-tight">
-                  {badge.description}
+                  {getBadgeDesc(badge.id, badge.description)}
                 </p>
                 {badge.unlocked && (
                   <span className="text-[9px] font-black text-emerald-700 uppercase mt-1 bg-emerald-50 px-1.5 py-0.2 rounded-full border border-emerald-200">
@@ -381,7 +417,7 @@ export default function LoginPage() {
           <div className="flex items-center gap-2">
             <User className="w-4 h-4 text-emerald-600" />
             <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">
-              Quick Switch Profile
+              {t.login.switchDemoProfile}
             </h3>
           </div>
           <span className="text-xs text-stone-400">One-click testing</span>
@@ -425,16 +461,16 @@ export default function LoginPage() {
         <form onSubmit={handleCreateGuest} className="mt-4 pt-3 border-t border-stone-100 flex gap-2">
           <input
             type="text"
-            placeholder="Create custom profile name..."
+            placeholder={language === 'th' ? 'สร้างชื่อโปรไฟล์ใหม่...' : 'Create custom profile name...'}
             value={newGuestName}
             onChange={(e) => setNewGuestName(e.target.value)}
             className="flex-1 px-3 py-2 text-xs rounded-xl border border-stone-200 focus:outline-none focus:border-emerald-500"
           />
           <button
             type="submit"
-            className="px-3 py-2 rounded-xl bg-stone-900 text-white font-bold text-xs hover:bg-stone-800 transition-colors"
+            className="px-3 py-2 rounded-xl bg-stone-900 text-white font-bold text-xs hover:bg-stone-800 transition-colors cursor-pointer"
           >
-            Create
+            {t.common.confirm}
           </button>
         </form>
       </Card>
@@ -445,7 +481,7 @@ export default function LoginPage() {
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-sky-600" />
             <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">
-              Supabase Cloud Account
+              {t.login.cloudAuthTitle}
             </h3>
           </div>
           <button
@@ -453,7 +489,7 @@ export default function LoginPage() {
             onClick={() => setShowCloudAuth(!showCloudAuth)}
             className="text-xs font-bold text-sky-700 hover:underline cursor-pointer"
           >
-            {showCloudAuth ? 'Hide Login' : 'Show Email Login'}
+            {showCloudAuth ? (language === 'th' ? 'ซ่อนการเข้าสู่ระบบ' : 'Hide Login') : (language === 'th' ? 'แสดงการเข้าสู่ระบบ' : 'Show Email Login')}
           </button>
         </div>
 
@@ -461,10 +497,9 @@ export default function LoginPage() {
           <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <p className="font-bold">Live Supabase Sync is Optional</p>
+              <p className="font-bold">{t.login.guestModeTitle}</p>
               <p className="text-amber-800/90 leading-relaxed">
-                Plate Pal operates with <strong>full local persistence & gamification</strong> even without cloud credentials.
-                To sync your streaks across multiple devices, connect your Supabase project in <code className="bg-amber-100 px-1 py-0.5 rounded font-mono">.env.local</code>.
+                {t.login.guestModeDesc}
               </p>
             </div>
           </div>
@@ -478,7 +513,7 @@ export default function LoginPage() {
         {showCloudAuth && (
           <form action={(formData) => handleAuth(formData, 'login')} className="mt-4 space-y-3 pt-3 border-t border-stone-100">
             <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">Email</label>
+              <label className="block text-xs font-bold text-stone-700 mb-1">{t.login.emailLabel}</label>
               <div className="relative">
                 <input
                   type="email"
@@ -492,7 +527,7 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">Password</label>
+              <label className="block text-xs font-bold text-stone-700 mb-1">{t.login.passwordLabel}</label>
               <div className="relative">
                 <input
                   type="password"
@@ -516,17 +551,17 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={isLoading || !isConfigured}
-                className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-colors disabled:opacity-50"
+                className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
               >
-                {isLoading ? 'Signing in...' : 'Sign In'}
+                {isLoading ? t.common.loading : t.login.signInBtn}
               </button>
               <button
                 type="submit"
                 formAction={(formData) => handleAuth(formData, 'signup')}
                 disabled={isLoading || !isConfigured}
-                className="flex-1 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs transition-colors disabled:opacity-50"
+                className="flex-1 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs transition-colors disabled:opacity-50 cursor-pointer"
               >
-                Sign Up
+                {t.login.signUpBtn}
               </button>
             </div>
           </form>
@@ -540,7 +575,7 @@ export default function LoginPage() {
           onClick={handleLogout}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold text-stone-500 hover:text-rose-700 hover:bg-rose-50 border border-stone-200 hover:border-rose-200 transition-colors cursor-pointer"
         >
-          <LogOut className="w-3.5 h-3.5" /> Sign Out / Reset Session
+          <LogOut className="w-3.5 h-3.5" /> {t.login.signOutBtn}
         </button>
       </div>
 

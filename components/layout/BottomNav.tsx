@@ -3,16 +3,18 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Pill, Camera, Utensils, User, Flame } from 'lucide-react';
+import { Home, Pill, Camera, Utensils, User } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Mascot } from '../mascot/Mascot';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
 import type { Profile } from '@/lib/mock-data';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 export function BottomNav() {
   const pathname = usePathname();
+  const { t } = useTranslation();
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [streakInfo, setStreakInfo] = useState<StreakInfo | null>(null);
+  const [, setStreakInfo] = useState<StreakInfo | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -34,12 +36,12 @@ export function BottomNav() {
   }, [pathname]);
 
   const navItems = [
-    { label: 'Home', href: '/', icon: Home, isProfile: false },
-    { label: 'Rx', href: '/prescription', icon: Pill, isProfile: false },
+    { label: t.nav.home.split(' ')[0] || 'Home', href: '/', icon: Home, isProfile: false },
+    { label: t.nav.rx, href: '/prescription', icon: Pill, isProfile: false },
     // Center camera item handled specially
-    { label: 'Next Meal', href: '/next-meal', icon: Utensils, isProfile: false },
+    { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, isProfile: false },
     {
-      label: profile ? `Lv. ${profile.level}` : 'Profile',
+      label: profile ? `${t.home.levelPill} ${profile.level}` : t.nav.profile,
       href: '/login',
       icon: User,
       isProfile: true,
@@ -73,7 +75,7 @@ export function BottomNav() {
                   />
                 )}
               </div>
-              <span className="text-[11px] mt-1">{item.label}</span>
+              <span className="text-[11px] mt-1 text-center truncate max-w-[70px]">{item.label}</span>
             </Link>
           );
         })}
@@ -98,7 +100,7 @@ export function BottomNav() {
                   />
                 )}
               </div>
-              <span className="text-[11px] mt-1">Scan</span>
+              <span className="text-[11px] mt-1">{t.nav.scan}</span>
             </Link>
           );
         })()}
@@ -125,30 +127,20 @@ export function BottomNav() {
                           : 'bg-stone-100 border border-stone-200'
                       }`}
                     >
-                      <div className="w-10 h-10 flex items-center justify-center scale-65">
-                        <Mascot expression={profile?.avatar_mascot || 'happy'} size="sm" animate={false} />
-                      </div>
+                      <Mascot expression={profile?.avatar_mascot || 'happy'} size="sm" />
                     </div>
-                    {streakInfo && (
-                      <span className="absolute -top-1.5 -right-3 bg-gradient-to-r from-orange-500 to-amber-500 text-white text-[9px] font-black px-1.5 py-0 rounded-full border border-white shadow-xs flex items-center gap-0.5">
-                        <Flame className="w-2.5 h-2.5 fill-amber-300 stroke-none" />
-                        {streakInfo.currentStreak}
-                      </span>
-                    )}
                   </div>
                 ) : (
                   <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.5]' : 'stroke-2'}`} />
                 )}
-                {isActive && !item.isProfile && (
+                {isActive && (
                   <motion.div
                     layoutId="bottom-nav-dot"
                     className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 bg-emerald-500 rounded-full"
                   />
                 )}
               </div>
-              <span className={`text-[11px] mt-1 ${item.isProfile ? 'font-bold' : ''}`}>
-                {item.label}
-              </span>
+              <span className="text-[11px] mt-1 text-center truncate max-w-[70px]">{item.label}</span>
             </Link>
           );
         })}

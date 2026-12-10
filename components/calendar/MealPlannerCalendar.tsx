@@ -12,6 +12,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import type { Meal } from '@/lib/mock-data';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 interface MealPlannerCalendarProps {
   selectedDate: Date;
@@ -38,6 +39,7 @@ export function MealPlannerCalendar({
   meals,
   className = '',
 }: MealPlannerCalendarProps) {
+  const { t, language } = useTranslation();
   const [showMonthView, setShowMonthView] = useState(false);
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(
     new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1)
@@ -146,15 +148,15 @@ export function MealPlannerCalendar({
           </div>
           <div>
             <h3 className="text-sm sm:text-base font-black text-stone-900 flex items-center gap-1.5">
-              Meal Planning Calendar
+              {language === 'th' ? 'ปฏิทินวางแผนมื้ออาหาร' : 'Meal Planning Calendar'}
               {isSelectedToday && (
                 <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  Today
+                  {t.common.today}
                 </span>
               )}
             </h3>
             <p className="text-xs text-stone-500">
-              {selectedDate.toLocaleDateString('default', {
+              {selectedDate.toLocaleDateString(language === 'th' ? 'th-TH' : 'default', {
                 weekday: 'short',
                 month: 'short',
                 day: 'numeric',
@@ -176,7 +178,7 @@ export function MealPlannerCalendar({
               }}
               className="text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-full transition-colors cursor-pointer"
             >
-              Today
+              {t.common.today}
             </button>
           )}
 

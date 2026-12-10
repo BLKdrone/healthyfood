@@ -7,9 +7,11 @@ import { Mascot } from '../mascot/Mascot';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
 import type { Profile } from '@/lib/mock-data';
 import { Home, Pill, Camera, Utensils, User, Flame, Award, Sparkles, Zap } from 'lucide-react';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { t } = useTranslation();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [streakInfo, setStreakInfo] = useState<StreakInfo | null>(null);
 
@@ -33,11 +35,11 @@ export function Sidebar() {
   }, [pathname]);
 
   const navLinks = [
-    { label: 'Home Dashboard', href: '/', icon: Home, badge: 'Today' },
-    { label: "Doctor's Rx", href: '/prescription', icon: Pill, badge: 'Goals' },
-    { label: 'Magic Plate Camera', href: '/camera', icon: Camera, badge: 'Scan' },
-    { label: 'Next Meal AI', href: '/next-meal', icon: Utensils, badge: 'Smart' },
-    { label: 'Profile & Settings', href: '/login', icon: User },
+    { label: t.nav.home, href: '/', icon: Home, badge: t.common.today },
+    { label: t.nav.rx, href: '/prescription', icon: Pill, badge: t.nav.goals },
+    { label: t.nav.camera, href: '/camera', icon: Camera, badge: t.nav.scan },
+    { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, badge: t.nav.smart },
+    { label: t.nav.profile, href: '/login', icon: User },
   ];
 
   return (
@@ -47,7 +49,7 @@ export function Sidebar() {
     >
       {/* Top Brand & Mascot */}
       <div>
-        <Link href="/" className="flex items-center gap-3.5 group mb-8 select-none">
+        <Link href="/" className="flex items-center gap-3.5 group mb-6 select-none">
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 border-2 border-emerald-200/80 flex items-center justify-center p-1 group-hover:scale-105 transition-transform">
             <Mascot expression="happy" size="sm" />
           </div>
@@ -59,7 +61,7 @@ export function Sidebar() {
               <Sparkles className="w-4 h-4 text-amber-500 fill-amber-400" />
             </div>
             <p className="text-xs font-semibold text-stone-400">
-              Your portion-control buddy
+              {t.nav.brandTagline}
             </p>
           </div>
         </Link>
@@ -128,10 +130,10 @@ export function Sidebar() {
         <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-stone-100 text-center">
           <div className="bg-orange-50/80 rounded-xl p-1.5 border border-orange-200/60">
             <span className="text-[10px] uppercase font-bold text-orange-600 flex items-center justify-center gap-0.5">
-              <Flame className="w-3 h-3 fill-orange-400" /> Streak
+              <Flame className="w-3 h-3 fill-orange-400" /> {t.home.streakPill}
             </span>
             <span className="text-xs font-black text-orange-950">
-              {streakInfo?.currentStreak ?? profile?.streak_count ?? 5} Days
+              {streakInfo?.currentStreak ?? profile?.streak_count ?? 5} {t.home.streakPill.includes('วัน') ? 'วัน' : 'Days'}
             </span>
           </div>
           <div className="bg-amber-50/80 rounded-xl p-1.5 border border-amber-200/60">

@@ -13,6 +13,8 @@ import { fireConfetti } from '@/components/effects/Confetti';
 import { formatDateKey } from '@/components/calendar/MealPlannerCalendar';
 import { DataLayer } from '@/lib/data-layer';
 import type { Meal, DailyTargets, Profile } from '@/lib/mock-data';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { getPresentNutrients, sumNutrientMaps } from '@/lib/nutrition/nutrients';
 import {
   Flame,
   Award,
@@ -28,29 +30,38 @@ import {
   RefreshCw,
   Bell,
   Clock,
-  CheckCircle2,
 } from 'lucide-react';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-function formatFriendlyDate(date: Date): string {
+const MONTH_NAMES_TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const DAY_NAMES_TH = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+function formatFriendlyDate(date: Date, lang: string): string {
+  if (lang === 'th') {
+    return `${DAY_NAMES_TH[date.getDay()]}, ${date.getDate()} ${MONTH_NAMES_TH[date.getMonth()]}`;
+  }
   return `${DAY_NAMES[date.getDay()]}, ${MONTH_NAMES[date.getMonth()]} ${date.getDate()}`;
 }
 
-function formatDisplayDate(date: Date): string {
+function formatDisplayDate(date: Date, lang: string): string {
+  if (lang === 'th') {
+    return `${date.getDate()} ${MONTH_NAMES_TH[date.getMonth()]} ${date.getFullYear() + 543}`;
+  }
   return `${date.getDate()} ${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`;
 }
 
 function HomePageContent() {
+  const { t, language } = useTranslation();
   const searchParams = useSearchParams();
   const dateParam = searchParams.get('date');
-
   const celebrateParam = searchParams.get('celebrate');
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [targets, setTargets] = useState<DailyTargets | null>(null);
   const [meals, setMeals] = useState<Meal[]>([]);
+  const [waterGlasses, setWaterGlasses] = useState<number>(6);
   const [selectedDate, setSelectedDate] = useState<Date>(() => {
     if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
       const [y, m, d] = dateParam.split('-').map(Number);
@@ -85,10 +96,10 @@ function HomePageContent() {
   useEffect(() => {
     async function loadData() {
       const p = await DataLayer.getProfile();
-      const t = await DataLayer.getDailyTargets();
+      const tData = await DataLayer.getDailyTargets();
       const m = await DataLayer.getMeals();
       setProfile(p);
-      setTargets(t);
+      setTargets(tData);
       setMeals(m);
 
       // Check if any meal is older than 30 minutes and still pending intake
@@ -98,25 +109,31 @@ function HomePageContent() {
           Date.now() - new Date(meal.logged_at).getTime() >= 30 * 60 * 1000
       );
       if (overdue) {
-        setActiveReminderMeal({
-          id: overdue.id,
-          title: overdue.title,
-          loggedAt: overdue.logged_at,
-        });
+        if (!dismissedReminderIds[overdue.id]) {
+          setActiveReminderMeal({
+            id: overdue.id,
+            title: overdue.title,
+            loggedAt: overdue.logged_at,
+          });
+        }
       }
     }
     loadData();
 
     const handleProfileUpdate = () => {
-      loadData();
+      DataLayer.getProfile().then(setProfile);
     };
     const handleMealsUpdate = () => {
-      loadData();
+      DataLayer.getMeals().then(setMeals);
     };
     const handleIntakeReminder = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail && !dismissedReminderIds[detail.mealId]) {
-        setActiveReminderMeal(detail);
+        setActiveReminderMeal({
+          id: detail.mealId,
+          title: detail.title,
+          loggedAt: detail.loggedAt,
+        });
       }
     };
     const handleCancelReminder = (e: Event) => {
@@ -153,8 +170,8 @@ function HomePageContent() {
 
   const isToday = formatDateKey(selectedDate) === formatDateKey(new Date());
   const dateLabel = isToday
-    ? 'Today'
-    : formatFriendlyDate(selectedDate);
+    ? t.common.today
+    : formatFriendlyDate(selectedDate, language);
 
   // Separate confirmed vs pending intake meals
   const confirmedMeals = useMemo(
@@ -167,10 +184,23 @@ function HomePageContent() {
   );
 
   // Compute actual confirmed intake from meals logged on the selected date
-  const totalCalories = confirmedMeals.reduce((sum, m) => sum + m.calories, 0);
-  const totalSodium = confirmedMeals.reduce((sum, m) => sum + m.sodium_mg, 0);
-  const totalCarbs = confirmedMeals.reduce((sum, m) => sum + m.carbs_g, 0);
-  const totalProtein = confirmedMeals.reduce((sum, m) => sum + m.protein_g, 0);
+  const confirmedNutrients = useMemo(
+    () => sumNutrientMaps(confirmedMeals),
+    [confirmedMeals]
+  );
+  const totalCalories = confirmedNutrients.calories ?? 0;
+  const totalSodium = confirmedNutrients.sodium_mg ?? 0;
+  const totalCarbs = confirmedNutrients.carbs_g ?? 0;
+  const totalProtein = confirmedNutrients.protein_g ?? 0;
+
+  const extraDailyNutrients = useMemo(
+    () =>
+      getPresentNutrients(
+        { nutrients: confirmedNutrients },
+        { language, context: 'report', includeZero: false }
+      ).filter((n) => !['calories', 'sodium_mg', 'carbs_g', 'protein_g'].includes(n.def.key)),
+    [confirmedNutrients, language]
+  );
 
   // Pending estimated intake
   const pendingCalories = pendingMeals.reduce((sum, m) => sum + (m.estimated_calories || m.calories), 0);
@@ -180,7 +210,7 @@ function HomePageContent() {
   const carbsLimit = targets?.carbs_limit_g || 175;
   const proteinTarget = targets?.protein_target_g || 90;
 
-  // Calorie ring metrics (reflects actual confirmed intake)
+  // Calorie ring metrics
   const calPercent = Math.min((totalCalories / calorieTarget) * 100, 100);
   const strokeDashoffset = 283 - (283 * calPercent) / 100;
 
@@ -204,7 +234,7 @@ function HomePageContent() {
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-fadeIn">
-      {/* Top Bar / Mascot Greeting & Streak Chips */}
+      {/* Top Bar / Mascot Greeting, Language Switcher & Streak Chips */}
       <section className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-gradient-to-r from-emerald-50/80 via-sky-50/60 to-orange-50/60 rounded-[28px] border-2 border-emerald-100/90 p-5 sm:p-6 shadow-sm">
         <div className="flex items-center gap-4">
           <button
@@ -221,20 +251,21 @@ function HomePageContent() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-black text-stone-900 tracking-tight">
-                Hi, {profile?.display_name || 'Friend'}!
+                {t.home.greetingPrefix} {profile?.display_name || 'Friend'}!
               </h1>
               <span className="text-xl">🥗</span>
             </div>
             <p className="text-xs sm:text-sm text-stone-600 mt-0.5">
-              You&apos;re keeping your plate 50% green today. Keep it up!
+              {t.home.palReady}
             </p>
           </div>
         </div>
 
-        {/* Streak & Level Chips (Clickable) */}
-        <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end">
+        {/* Streak Chips */}
+        <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end flex-wrap">
+
           <Chip
-            label={`${streakInfo?.currentStreak ?? profile?.streak_count ?? 5} Day Streak`}
+            label={`${streakInfo?.currentStreak ?? profile?.streak_count ?? 5} ${t.home.streakPill}`}
             variant="peach"
             active
             icon={
@@ -250,7 +281,7 @@ function HomePageContent() {
             size="md"
           />
           <Chip
-            label={`Lv. ${profile?.level || 3} ${profile?.league ? `• ${profile.league}` : 'Pro'}`}
+            label={`${t.home.levelPill} ${profile?.level || 3} ${profile?.league ? `• ${profile.league}` : 'Pro'}`}
             variant="butter"
             active
             icon={<Award className="w-4 h-4 text-amber-600" />}
@@ -260,7 +291,7 @@ function HomePageContent() {
         </div>
       </section>
 
-      {/* 30-Minute Intake Reminder Banner (Requirement 2) */}
+      {/* 30-Minute Intake Reminder Banner */}
       {activeReminderMeal && (
         <div className="bg-amber-50 border-2 border-amber-300 rounded-[24px] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm animate-fadeIn">
           <div className="flex items-center gap-3.5">
@@ -269,14 +300,11 @@ function HomePageContent() {
             </div>
             <div>
               <div className="inline-flex items-center gap-1 text-[10px] uppercase font-black tracking-wider text-amber-900 bg-amber-200/80 px-2 py-0.5 rounded-full mb-1">
-                <Bell className="w-3 h-3 text-amber-700" /> 30-Minute Intake Reminder
+                <Bell className="w-3 h-3 text-amber-700" /> {t.home.pendingIntakeBanner}
               </div>
               <h3 className="text-sm sm:text-base font-black text-amber-950">
-                Did you finish &quot;{activeReminderMeal.title}&quot;?
+                &quot;{activeReminderMeal.title}&quot;
               </h3>
-              <p className="text-xs text-amber-900/90 mt-0.5">
-                You logged this meal over 30 minutes ago. Please record what you actually ate so your doctor&apos;s nutrition budget stays accurate!
-              </p>
             </div>
           </div>
 
@@ -289,7 +317,7 @@ function HomePageContent() {
               }}
               className="text-xs font-bold text-stone-600 hover:text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
             >
-              Later
+              {t.home.dismissReminderBtn}
             </button>
             <button
               type="button"
@@ -299,13 +327,13 @@ function HomePageContent() {
               }}
               className="text-xs font-black text-white bg-amber-600 hover:bg-amber-700 px-4 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
             >
-              Record Intake Now 🥣
+              {t.home.confirmIntakeBtn} 🥣
             </button>
           </div>
         </div>
       )}
 
-      {/* Date Navigator Bar (Correlated with Calendar) */}
+      {/* Date Navigator Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white rounded-2xl border-2 border-stone-200/90 p-3 sm:px-4 shadow-xs">
         <div className="flex items-center gap-2">
           <button
@@ -329,7 +357,7 @@ function HomePageContent() {
               suppressHydrationWarning
               className="text-xs text-stone-400 hidden sm:inline"
             >
-              ({formatDisplayDate(selectedDate)})
+              ({formatDisplayDate(selectedDate, language)})
             </span>
             <input
               type="date"
@@ -362,7 +390,7 @@ function HomePageContent() {
               onClick={() => setSelectedDate(new Date())}
               className="text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-full transition-colors cursor-pointer"
             >
-              Back to Today
+              {t.common.today}
             </button>
           )}
 
@@ -371,16 +399,14 @@ function HomePageContent() {
             className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-700 bg-stone-100 hover:bg-stone-200/80 px-3 py-1.5 rounded-full border border-stone-200 transition-colors"
           >
             <CalendarIcon className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Full Meal Calendar</span>
+            <span>{t.nav.nextMeal}</span>
           </Link>
         </div>
       </div>
 
-      {/* Main Responsive Layout:
-          Desktop: Grid 12 cols (Left 5 cols: Daily Balance & Targets, Right 7 cols: Meal Timeline & Next Meal recommendation)
-          Mobile/Tablet: Stacked */}
+      {/* Main Responsive Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* Left Column (Desktop 5 cols): Daily Intake & Rings */}
+        {/* Left Column: Daily Intake & Rings */}
         <div className="lg:col-span-5 space-y-6">
           {/* Calorie Ring & Core Energy Card */}
           <Card variant="white" className="flex flex-col items-center text-center relative overflow-hidden">
@@ -388,18 +414,17 @@ function HomePageContent() {
               <div className="flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-emerald-600" />
                 <span className="text-xs font-bold uppercase tracking-wider text-stone-600">
-                  Energy Balance ({dateLabel})
+                  {t.home.energyBalanceTitle} ({dateLabel})
                 </span>
               </div>
               <span className="text-xs font-bold text-emerald-700 bg-emerald-100/70 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                {displayedMeals.length > 0 ? `${displayedMeals.length} Logged` : 'No Meals'}
+                {displayedMeals.length > 0 ? `${displayedMeals.length} ${t.home.mealTimelineTitle}` : t.home.noMealsTitle}
               </span>
             </div>
 
             {/* Circular Progress Ring */}
             <div className="relative w-44 h-44 my-2 flex items-center justify-center">
               <svg className="w-full h-full -rotate-90 transform" viewBox="0 0 100 100">
-                {/* Background Track */}
                 <circle
                   cx="50"
                   cy="50"
@@ -408,7 +433,6 @@ function HomePageContent() {
                   stroke="#F3F4F6"
                   strokeWidth="8"
                 />
-                {/* Progress Track */}
                 <circle
                   cx="50"
                   cy="50"
@@ -435,14 +459,14 @@ function HomePageContent() {
                   {totalCalories.toLocaleString()}
                 </span>
                 <span className="text-xs font-semibold text-stone-500">
-                  of {calorieTarget.toLocaleString()} kcal
+                  {t.home.ofTarget} {calorieTarget.toLocaleString()} {t.common.calories}
                 </span>
                 <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full mt-1 border border-emerald-200/60">
-                  {Math.round(calPercent)}% actual intake
+                  {Math.round(calPercent)}% {t.home.consumed}
                 </span>
                 {pendingMeals.length > 0 && (
                   <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-full mt-1 border border-amber-300">
-                    +{pendingCalories} kcal pending ({pendingMeals.length})
+                    +{pendingCalories} {t.common.calories}
                   </span>
                 )}
               </div>
@@ -451,52 +475,69 @@ function HomePageContent() {
             {/* Mini Nutrient Indicator Bars */}
             <div className="w-full space-y-3.5 mt-4 pt-4 border-t border-stone-100 text-left">
               <ProgressBar
-                label="Sodium Intake"
+                label={t.home.sodiumTitle}
                 current={totalSodium}
                 max={sodiumLimit}
                 unit="mg"
                 autoStatusColor
               />
               <ProgressBar
-                label="Carbohydrates & Sugars"
+                label={t.home.carbsTitle}
                 current={totalCarbs}
                 max={carbsLimit}
                 unit="g"
                 autoStatusColor
               />
               <ProgressBar
-                label="Lean Protein Goal"
+                label={t.home.proteinTitle}
                 current={totalProtein}
                 max={proteinTarget}
                 unit="g"
                 autoStatusColor={false}
                 color="softblue"
               />
+              {extraDailyNutrients.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-stone-100">
+                  {extraDailyNutrients.map((n) => (
+                    <span
+                      key={n.def.key}
+                      className={`text-xs font-bold px-2.5 py-1 rounded-xl border ${n.def.badgeClass}`}
+                    >
+                      {n.label}: {n.value}{n.unit}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </Card>
 
-          {/* Daily Tip Card */}
+          {/* Daily Tip Card & Water Tracker */}
           <Card variant="butter" className="relative overflow-hidden">
             <div className="flex items-start gap-3.5">
               <div className="w-10 h-10 rounded-2xl bg-amber-200/70 border border-amber-300 flex items-center justify-center shrink-0 text-amber-900">
                 <Lightbulb className="w-5 h-5 fill-amber-400 stroke-amber-800" />
               </div>
               <div className="flex-1 min-w-0">
-                <h4 className="text-sm font-bold text-amber-950">Daily Plate Wisdom</h4>
+                <h4 className="text-sm font-bold text-amber-950">{t.home.dailyTipTitle}</h4>
                 <p className="text-xs sm:text-sm text-amber-900/90 mt-1 leading-relaxed">
-                  Drinking a glass of room-temperature water 15 minutes before lunch triggers satiety
-                  mechanisms, helping you stick naturally to your 50% veggie target!
+                  {language === 'th'
+                    ? 'การดื่มน้ำอุณหภูมิห้อง 1 แก้วก่อนอาหาร 15 นาที ช่วยกระตุ้นระบบย่อยอาหารและความอิ่มตามธรรมชาติ ทำให้ควบคุมสัดส่วนผัก 50% ได้ง่ายขึ้น!'
+                    : 'Drinking a glass of room-temperature water 15 minutes before lunch triggers satiety mechanisms, helping you stick naturally to your 50% veggie target!'}
                 </p>
-                <div className="mt-3 flex items-center gap-3">
+                <div className="mt-3 flex items-center justify-between flex-wrap gap-2">
                   <span className="text-xs font-bold text-amber-800 flex items-center gap-1">
-                    <Droplet className="w-3.5 h-3.5 text-sky-500 fill-sky-400" /> 6 / 8 glasses today
+                    <Droplet className="w-3.5 h-3.5 text-sky-500 fill-sky-400" /> {waterGlasses} / 8 {t.home.glassesCount}
                   </span>
-                  <Link
-                    href="/prescription"
-                    className="text-xs font-extrabold text-amber-900 underline hover:text-amber-950"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWaterGlasses((prev) => Math.min(prev + 1, 12));
+                      fireConfetti({ particleCount: 10 });
+                    }}
+                    className="text-xs font-bold bg-amber-200/80 hover:bg-amber-300/80 text-amber-950 px-2.5 py-1 rounded-full transition-colors cursor-pointer"
                   >
-                    View Doctor Rx
-                  </Link>
+                    {t.home.addGlass}
+                  </button>
                 </div>
               </div>
             </div>
@@ -505,7 +546,7 @@ function HomePageContent() {
           {/* Quick Actions Card */}
           <Card variant="white" className="p-4 sm:p-5">
             <h4 className="text-xs font-bold uppercase tracking-wider text-stone-500 mb-3">
-              Quick Shortcuts
+              {language === 'th' ? 'ทางลัดด่วน' : 'Quick Shortcuts'}
             </h4>
             <div className="grid grid-cols-2 gap-3">
               <Link
@@ -515,7 +556,7 @@ function HomePageContent() {
                 <div className="w-8 h-8 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0">
                   <Camera className="w-4 h-4" />
                 </div>
-                <span>Magic Plate Camera</span>
+                <span>{t.nav.camera}</span>
               </Link>
 
               <Link
@@ -525,21 +566,21 @@ function HomePageContent() {
                 <div className="w-8 h-8 rounded-xl bg-sky-500 text-white flex items-center justify-center shrink-0">
                   <Utensils className="w-4 h-4" />
                 </div>
-                <span>Meal Planner Calendar</span>
+                <span>{t.nav.nextMeal}</span>
               </Link>
             </div>
           </Card>
         </div>
 
-        {/* Right Column (Desktop 7 cols): How You've Eaten Timeline */}
+        {/* Right Column: How You've Eaten Timeline */}
         <div className="lg:col-span-7 space-y-4">
           <div className="flex items-center justify-between px-1">
             <div>
               <h2 className="text-lg sm:text-xl font-black text-stone-900 tracking-tight">
-                How You&apos;ve Eaten on {dateLabel}
+                {t.home.mealTimelineTitle} ({dateLabel})
               </h2>
               <p className="text-xs text-stone-500">
-                {displayedMeals.length} balanced meals logged for this day with portion scoring
+                {t.home.mealTimelineSubtitle}
               </p>
             </div>
 
@@ -547,7 +588,7 @@ function HomePageContent() {
               href={`/camera?date=${formatDateKey(selectedDate)}`}
               className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 border-2 border-emerald-200/90 px-3 py-1.5 rounded-full hover:bg-emerald-100 transition-colors"
             >
-              <PlusCircle className="w-4 h-4" /> Log Meal
+              <PlusCircle className="w-4 h-4" /> {t.camera.logThisMeal}
             </Link>
           </div>
 
@@ -575,10 +616,10 @@ function HomePageContent() {
               </div>
               <div>
                 <h3 className="text-sm font-bold text-stone-800">
-                  No Meals Logged for {dateLabel}
+                  {t.home.noMealsTitle}
                 </h3>
                 <p className="text-xs text-stone-500 max-w-xs mx-auto mt-0.5">
-                  Scan your meal with the camera or plan recommendations ahead!
+                  {t.home.noMealsSubtitle}
                 </p>
               </div>
               <div className="flex justify-center gap-2 pt-1">
@@ -586,13 +627,13 @@ function HomePageContent() {
                   href={`/camera?date=${formatDateKey(selectedDate)}`}
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 rounded-full shadow-sm transition-colors"
                 >
-                  <Camera className="w-3.5 h-3.5" /> Scan Meal
+                  <Camera className="w-3.5 h-3.5" /> {t.home.scanFirstMeal}
                 </Link>
                 <Link
                   href="/next-meal"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-700 bg-white border border-stone-200 hover:bg-stone-100 px-3.5 py-2 rounded-full transition-colors"
                 >
-                  <Utensils className="w-3.5 h-3.5" /> Plan with AI
+                  <Utensils className="w-3.5 h-3.5" /> {t.nav.nextMeal}
                 </Link>
               </div>
             </div>
@@ -609,13 +650,13 @@ function HomePageContent() {
               </div>
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-                  Evening Dinner Suggestion
+                  {language === 'th' ? 'มื้อเย็นวันนี้' : 'Evening Dinner Suggestion'}
                 </span>
                 <h4 className="text-base font-bold text-emerald-950">
-                  Ready to plan tonight&apos;s plate?
+                  {t.nextMeal.title}
                 </h4>
                 <p className="text-xs text-emerald-800/90">
-                  You have 580 kcal and 620mg sodium remaining.
+                  {t.nextMeal.subtitle}
                 </p>
               </div>
             </div>
@@ -624,7 +665,7 @@ function HomePageContent() {
               href="/next-meal"
               className="w-full sm:w-auto inline-flex items-center justify-center px-4 py-2.5 rounded-full bg-emerald-600 text-white font-bold text-xs sm:text-sm hover:bg-emerald-700 transition-colors shadow-sm"
             >
-              Get Recommendation
+              {t.nextMeal.chooseThisMeal}
             </Link>
           </Card>
         </div>

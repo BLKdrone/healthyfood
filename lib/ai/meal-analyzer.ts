@@ -1,6 +1,7 @@
 'use server';
 
 import { ApiError, GoogleGenAI, Type, Schema } from '@google/genai';
+import { extractNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
 
 export interface PlateZone {
   id: string;
@@ -27,6 +28,8 @@ export interface PlateZone {
   sodium_mg?: number;
   carbs_g?: number;
   protein_g?: number;
+  /** Extensible nutrient map for this zone */
+  nutrients?: Record<string, number>;
   isUserEdited?: boolean;
   userConfirmedName?: string;
 }
@@ -47,6 +50,8 @@ export interface MealAnalysisResult {
   sodium_mg: number;
   carbs_g: number;
   protein_g: number;
+  /** Extensible nutrient totals for the whole meal */
+  nutrients?: Record<string, number>;
   zones: PlateZone[];
   friendlyFeedback: string;
   recommendations: string[];
@@ -161,11 +166,34 @@ const responseSchema: Schema = {
   ],
 };
 
+/** Extracts and parses JSON from Gemini text, tolerating markdown fences or stray wrapper text. */
+function parseMealJson(text: string) {
+  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
+    throw new Error('AI returned an invalid JSON response.');
+  }
+}
+
+function isNonRetryableApiError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  const status = (error as { status?: number }).status;
+  return status === 400 || status === 401 || status === 403 || status === 404;
+}
+
 /**
  * Analyzes a meal with Gemini. Configuration and API errors are surfaced to the caller.
+ * Accepts optional language parameter ('en' | 'th' | etc.) to tailor the response language.
  */
 export async function analyzeMeal(
-  imageSource: string | File
+  imageSource: string | File,
+  language: 'en' | 'th' = 'en'
 ): Promise<MealAnalysisResult> {
   const apiKey = process.env.GEMINI_API_KEY;
 
@@ -187,6 +215,11 @@ export async function analyzeMeal(
     const mimeType = mimePrefix?.match(/:(.*?);/)?.[1] || 'image/jpeg';
     if (!base64Data) throw new Error('Meal image data is empty or invalid.');
 
+    const languagePrompt =
+      language === 'th'
+        ? 'IMPORTANT: Return all text fields (dishName, zone names, bubbleMessage, friendlyFeedback, and recommendations) in warm, encouraging Thai (ภาษาไทย). Keep each bubbleMessage under 28 characters.'
+        : 'Provide all natural language text (dishName, zone names, bubbleMessage, friendlyFeedback, recommendations) in friendly English. Keep each bubbleMessage under 28 characters.';
+
     const generateContent = (model: string) =>
       ai.models.generateContent({
         model,
@@ -201,7 +234,7 @@ export async function analyzeMeal(
                 },
               },
               {
-                text: 'Analyze the food visible in this meal image and return valid JSON matching the schema. Estimate total dish and per-zone calories, macros (carbs_g, protein_g), and sodium_mg. Return at least one zone for the visible food; include a separate zone for each visible vegetable, protein, or carbohydrate region. Never return an empty zones array. First return plate: the bounding box of the whole bowl or plate (its outer rim) as ymin, xmin, ymax, xmax on a 0-1000 scale. For each zone, return a polygon of 6 to 10 {y, x} points on a 0-1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right, relative to the full input image) that tightly traces only that food, staying on the food and strictly inside the plate or bowl rim, never on the table or background. For each zone set confidence ("high", "medium", or "low"). If confidence is medium or low, or if the food could easily be another dish (e.g. pork vs chicken cutlet, fried fish, tofu), list 2 to 4 likely alternatives. For each zone set actualRatio to the percent of the food on the plate that this zone covers (all zones together should add up to about 100), and targetRatio to the ideal percent for a balanced plate (veggies 50, protein 25, carbs 25). Keep each bubbleMessage under 28 characters. Give a portion score from 0 to 10 and friendly feedback.',
+                text: `Analyze the food visible in this meal image and return valid JSON matching the schema. Estimate total dish and per-zone calories, carbs_g, protein_g, and sodium_mg. IMPORTANT: Many foods contain multiple nutrients (for example, breaded fried chicken/tonkatsu contains protein_g, carbs_g from breading, and sodium_mg from seasoning; grains/rice contain carbs_g and some protein_g). Estimate EVERY nutrient present in EACH individual zone accurately rather than putting zero for secondary nutrients. Return at least one zone for the visible food; include a separate zone for each visible vegetable, protein, or carbohydrate region. Never return an empty zones array. First return plate: the bounding box of the whole bowl or plate (its outer rim) as ymin, xmin, ymax, xmax on a 0-1000 scale. For each zone, return a polygon of 6 to 10 {y, x} points on a 0-1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right, relative to the full input image) that tightly traces only that food, staying on the food and strictly inside the plate or bowl rim, never on the table or background. For each zone set confidence ("high", "medium", or "low"). If confidence is medium or low, or if the food could easily be another dish (e.g. pork vs chicken cutlet, fried fish, tofu), list 2 to 4 likely alternatives. For each zone set actualRatio to the percent of the food on the plate that this zone covers (all zones together should add up to about 100), and targetRatio to the ideal percent for a balanced plate (veggies 50, protein 25, carbs 25). ${languagePrompt} Give a portion score from 0 to 10 and friendly feedback.`,
               },
             ],
           },
@@ -212,26 +245,64 @@ export async function analyzeMeal(
         },
       });
 
-    const response = await generateContent('gemini-3.1-flash-lite').catch((error: unknown) => {
-      if (!(error instanceof ApiError) || (error as { status?: number }).status !== 503) throw error;
-      console.warn('Gemini 3.1 Flash-Lite returned 503; retrying with Gemini 3.5 Flash-Lite.');
-      return generateContent('gemini-3.5-flash-lite');
-    });
+    const attemptModels: Array<{ model: string; delayMs: number }> = [
+      { model: 'gemini-3.1-flash-lite', delayMs: 0 },
+      { model: 'gemini-3.1-flash-lite', delayMs: 600 },
+      { model: 'gemini-3.5-flash-lite', delayMs: 900 },
+    ];
 
-    let responseText = response.text || '';
-    // Gemini sometimes wraps JSON in markdown blocks even with responseMimeType set
-    responseText = responseText.replace(/^```(?:json)?\n?/i, '').replace(/\n?```$/i, '').trim();
+    let raw:
+      | (Omit<MealAnalysisResult, 'zones' | 'plate'> & {
+          plate?: { ymin: number; xmin: number; ymax: number; xmax: number };
+          zones: Array<Omit<PlateZone, 'boxCoords' | 'polygon'> & { polygon?: { x: number; y: number }[] }>;
+        })
+      | null = null;
+    let lastError: unknown = null;
 
-    const raw = JSON.parse(responseText) as Omit<MealAnalysisResult, 'zones' | 'plate'> & {
-      plate?: { ymin: number; xmin: number; ymax: number; xmax: number };
-      zones: Array<Omit<PlateZone, 'boxCoords' | 'polygon'> & { polygon?: { x: number; y: number }[] }>;
-    };
+    for (const attempt of attemptModels) {
+      if (attempt.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+      }
+      try {
+        const response = await generateContent(attempt.model);
+        const responseText = response.text || '';
+        if (!responseText.trim()) {
+          throw new Error(`Empty response from ${attempt.model}.`);
+        }
+        const parsed = parseMealJson(responseText) as Omit<MealAnalysisResult, 'zones' | 'plate'> & {
+          plate?: { ymin: number; xmin: number; ymax: number; xmax: number };
+          zones: Array<Omit<PlateZone, 'boxCoords' | 'polygon'> & { polygon?: { x: number; y: number }[] }>;
+        };
+        if (!Array.isArray(parsed.zones) || parsed.zones.length === 0) {
+          throw new Error(`${attempt.model} returned no plate zones.`);
+        }
+        raw = parsed;
+        break;
+      } catch (err: unknown) {
+        lastError = err;
+        console.warn(`Meal scan attempt (${attempt.model}) failed:`, err instanceof Error ? err.message : err);
+        if (isNonRetryableApiError(err)) {
+          throw err;
+        }
+      }
+    }
 
-    const defaultAlternatives: Record<string, string[]> = {
-      veggies: ['Steamed Garden Vegetables', 'Crispy Fresh Greens', 'Roasted Zucchini & Carrots', 'Kale & Spinach Medley'],
-      protein: ['Herb Grilled Chicken', 'Pan-Seared Salmon', 'Crispy Pork Tonkatsu', 'Golden Fried Fish', 'Glazed Tofu Steak'],
-      carbs: ['Steamed Jasmine Rice', 'Whole Grain Brown Rice', 'Roasted Baby Potatoes', 'Quinoa & Barley Bowl'],
-    };
+    if (!raw) {
+      throw lastError instanceof Error ? lastError : new Error('All AI meal analysis attempts failed.');
+    }
+
+    const defaultAlternatives: Record<string, string[]> =
+      language === 'th'
+        ? {
+            veggies: ['ผักลวกสุขภาพ', 'สลัดผักรวมกรอบ', 'ผักกาดขาวและบรอกโคลีต้ม', 'ผักย่างรวมมิตร'],
+            protein: ['อกไก่ย่างสมุนไพร', 'ปลาแซลมอนย่างเกลือ', 'ทงคัตสึหมูทอดกรอบ', 'ปลากะพงทอดน้ำปลา', 'สเต็กเต้าหู้ย่างซอส'],
+            carbs: ['ข้าวหอมมะลิสวย', 'ข้าวกล้องไรซ์เบอร์รี่', 'มันฝรั่งอบสมุนไพร', 'ข้าวโพดและควินัว'],
+          }
+        : {
+            veggies: ['Steamed Garden Vegetables', 'Crispy Fresh Greens', 'Roasted Zucchini & Carrots', 'Kale & Spinach Medley'],
+            protein: ['Herb Grilled Chicken', 'Pan-Seared Salmon', 'Crispy Pork Tonkatsu', 'Golden Fried Fish', 'Glazed Tofu Steak'],
+            carbs: ['Steamed Jasmine Rice', 'Whole Grain Brown Rice', 'Roasted Baby Potatoes', 'Quinoa & Barley Bowl'],
+          };
 
     const clamp = (n: number) => Math.min(100, Math.max(0, n));
     const zones: PlateZone[] = (Array.isArray(raw.zones) ? raw.zones : []).flatMap((zone) => {
@@ -246,7 +317,7 @@ export async function analyzeMeal(
       const left = Math.min(...xs);
       const top = Math.min(...ys);
 
-      const isAmbiguous = /cutlet|fry|fried|katsu|patty|nugget|curry|stew|fillet|pork|beef|fish/i.test(zone.name);
+      const isAmbiguous = /cutlet|fry|fried|katsu|patty|nugget|curry|stew|fillet|pork|beef|fish|ทอด|ชุบแป้ง|แกง/i.test(zone.name);
       const confidence: 'high' | 'medium' | 'low' =
         zone.confidence === 'high' || zone.confidence === 'medium' || zone.confidence === 'low'
           ? zone.confidence
@@ -263,6 +334,13 @@ export async function analyzeMeal(
       const zSodium = zone.sodium_mg && zone.sodium_mg > 0 ? zone.sodium_mg : Math.round((raw.sodium_mg || 400) * ratioFrac);
       const zCarbs = zone.carbs_g !== undefined ? zone.carbs_g : Math.round((raw.carbs_g || 45) * ratioFrac);
       const zProtein = zone.protein_g !== undefined ? zone.protein_g : Math.round((raw.protein_g || 25) * ratioFrac);
+      const nutrients = extractNutrientMap({
+        calories: zCalories,
+        sodium_mg: zSodium,
+        carbs_g: zCarbs,
+        protein_g: zProtein,
+        nutrients: zone.nutrients,
+      });
 
       return [
         {
@@ -273,6 +351,7 @@ export async function analyzeMeal(
           sodium_mg: zSodium,
           carbs_g: zCarbs,
           protein_g: zProtein,
+          nutrients,
           estimatedGrams: zone.estimatedGrams || Math.round(ratioFrac * 350),
           polygon,
           boxCoords: { top, left, width: Math.max(...xs) - left, height: Math.max(...ys) - top },
@@ -296,7 +375,12 @@ export async function analyzeMeal(
       }
     }
 
-    return { ...raw, plate, zones };
+    return {
+      ...raw,
+      plate,
+      zones,
+      nutrients: sumNutrientMaps(zones),
+    };
   } catch (error: unknown) {
     // Avoid logging the whole error object because it may contain the image payload.
     const message = error instanceof Error ? error.message.slice(0, 300) : 'Unknown error occurred.';

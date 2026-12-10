@@ -21,6 +21,8 @@ import {
 import { fireConfetti } from '@/components/effects/Confetti';
 import { DataLayer } from '@/lib/data-layer';
 import { simulate30MinReminder } from '@/lib/notifications';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
+import { extractNutrientMap, getPresentNutrients, scaleNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
 import type { Meal, FoodComponent } from '@/lib/mock-data';
 
 interface PortionCardProps {
@@ -38,6 +40,7 @@ export function PortionCard({
   onDelete,
   onIntakeUpdated,
 }: PortionCardProps) {
+  const { t, language } = useTranslation();
   const isPending = meal.status === 'pending_intake';
   const [isTrackerOpen, setIsTrackerOpen] = useState<boolean>(isPending);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -56,42 +59,41 @@ export function PortionCard({
     return initial;
   });
 
-  // Calculate live nutrients from current slider values
+  // Calculate live nutrients from current slider values (extensible across all tracked nutrients)
   const liveNutrients = useMemo(() => {
     if (meal.components && meal.components.length > 0) {
-      let cal = 0;
-      let na = 0;
-      let carbs = 0;
-      let protein = 0;
-
-      meal.components.forEach((c) => {
+      const scaledComponents = meal.components.map((c) => {
         const percent = sliderValues[c.id] ?? c.recommendedIntakePercent ?? 100;
-        const frac = percent / 100;
-        cal += (c.calories || 0) * frac;
-        na += (c.sodium_mg || 0) * frac;
-        carbs += (c.carbs_g || 0) * frac;
-        protein += (c.protein_g || 0) * frac;
+        return scaleNutrientMap(c, percent / 100);
       });
-
+      const totals = sumNutrientMaps(scaledComponents.map((nutrients) => ({ nutrients })));
       return {
-        calories: Math.round(cal),
-        sodium_mg: Math.round(na),
-        carbs_g: Math.round(carbs),
-        protein_g: Math.round(protein),
+        calories: totals.calories ?? 0,
+        sodium_mg: totals.sodium_mg ?? 0,
+        carbs_g: totals.carbs_g ?? 0,
+        protein_g: totals.protein_g ?? 0,
+        nutrients: totals,
       };
     }
 
     const defaultPercent = (sliderValues['default'] ?? (isPending ? 75 : 100)) / 100;
-    const baseCal = meal.estimated_calories || meal.calories;
-    const baseNa = meal.estimated_sodium_mg || meal.sodium_mg;
-    const baseCarbs = meal.estimated_carbs_g || meal.carbs_g;
-    const baseProtein = meal.estimated_protein_g || meal.protein_g;
+    const baseNutrients = scaleNutrientMap(
+      {
+        calories: meal.estimated_calories || meal.calories,
+        sodium_mg: meal.estimated_sodium_mg || meal.sodium_mg,
+        carbs_g: meal.estimated_carbs_g || meal.carbs_g,
+        protein_g: meal.estimated_protein_g || meal.protein_g,
+        nutrients: meal.estimated_nutrients || meal.nutrients,
+      },
+      defaultPercent
+    );
 
     return {
-      calories: Math.round(baseCal * defaultPercent),
-      sodium_mg: Math.round(baseNa * defaultPercent),
-      carbs_g: Math.round(baseCarbs * defaultPercent),
-      protein_g: Math.round(baseProtein * defaultPercent),
+      calories: baseNutrients.calories ?? 0,
+      sodium_mg: baseNutrients.sodium_mg ?? 0,
+      carbs_g: baseNutrients.carbs_g ?? 0,
+      protein_g: baseNutrients.protein_g ?? 0,
+      nutrients: baseNutrients,
     };
   }, [meal, sliderValues, isPending]);
 
@@ -162,7 +164,7 @@ export function PortionCard({
         <div className="mb-3 -mt-1 flex flex-wrap items-center justify-between gap-2 bg-amber-100/80 border border-amber-300 text-amber-900 px-3 py-1.5 rounded-xl">
           <div className="flex items-center gap-1.5 text-xs font-black">
             <Clock className="w-3.5 h-3.5 text-amber-700 animate-pulse" />
-            <span>Pending intake confirmation</span>
+            <span>{t.portionCard.intakeStatusPending}</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -176,7 +178,7 @@ export function PortionCard({
               title="Test notification trigger immediately"
               className="text-[10px] font-bold text-amber-800 bg-white/80 hover:bg-white border border-amber-300/80 px-2 py-0.5 rounded-md transition-colors cursor-pointer"
             >
-              ⏱️ Simulate 30m Reminder
+              {t.portionCard.simulateReminder}
             </button>
 
             <button
@@ -189,11 +191,11 @@ export function PortionCard({
             >
               {isTrackerOpen ? (
                 <>
-                  Collapse <ChevronUp className="w-3.5 h-3.5" />
+                  {t.portionCard.collapse} <ChevronUp className="w-3.5 h-3.5" />
                 </>
               ) : (
                 <>
-                  Record Intake <ChevronDown className="w-3.5 h-3.5" />
+                  {t.portionCard.recordIntake} <ChevronDown className="w-3.5 h-3.5" />
                 </>
               )}
             </button>
@@ -220,7 +222,7 @@ export function PortionCard({
           )}
           {/* Meal Type Pill */}
           <span className="absolute bottom-2 left-2 bg-stone-900/80 backdrop-blur-xs text-white text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full">
-            {meal.meal_type}
+            {t.camera.meals[meal.meal_type] || meal.meal_type}
           </span>
         </div>
 
@@ -232,11 +234,11 @@ export function PortionCard({
                 <span className="text-xs font-semibold text-stone-500">{meal.time_label}</span>
                 {isPending ? (
                   <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-200">
-                    Estimated
+                    {t.portionCard.estimatedTag}
                   </span>
                 ) : (
                   <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-0.5">
-                    <CheckCircle className="w-2.5 h-2.5" /> Intake Confirmed
+                    <CheckCircle className="w-2.5 h-2.5" /> {t.portionCard.intakeStatusConfirmed}
                   </span>
                 )}
               </div>
@@ -262,7 +264,7 @@ export function PortionCard({
                     onDelete();
                   }}
                   className="p-1.5 text-stone-400 hover:text-rose-500 hover:bg-rose-50 rounded-full transition-colors cursor-pointer"
-                  title="Delete meal"
+                  title={t.portionCard.deleteMeal}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -278,21 +280,37 @@ export function PortionCard({
             </div>
           )}
 
-          {/* Nutrient Quick Badges */}
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 font-semibold text-stone-700 bg-orange-50 border border-orange-200/80 px-2 py-0.5 rounded-lg">
-              <Flame className="w-3 h-3 text-orange-500" />
-              {isPending ? `${meal.estimated_calories || meal.calories} kcal (est.)` : `${meal.calories} kcal`}
-            </span>
-            <span className="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-lg">
-              Sodium {meal.sodium_mg}mg
-            </span>
-            <span className="font-medium text-amber-900 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-lg">
-              Carbs {meal.carbs_g}g
-            </span>
-            <span className="font-medium text-sky-900 bg-sky-50 border border-sky-200/80 px-2 py-0.5 rounded-lg">
-              Protein {meal.protein_g}g
-            </span>
+          {/* Nutrient Quick Badges (extensible across all tracked nutrients) */}
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+            {getPresentNutrients(
+              isPending
+                ? {
+                    calories: meal.estimated_calories || meal.calories,
+                    sodium_mg: meal.estimated_sodium_mg || meal.sodium_mg,
+                    carbs_g: meal.estimated_carbs_g || meal.carbs_g,
+                    protein_g: meal.estimated_protein_g || meal.protein_g,
+                    nutrients: meal.estimated_nutrients || meal.nutrients,
+                  }
+                : meal,
+              { language, context: 'report', includeZero: true }
+            ).map((n) => (
+              <span
+                key={n.def.key}
+                className={`inline-flex items-center gap-1 font-semibold px-2 py-0.5 rounded-lg border ${n.def.badgeClass}`}
+              >
+                {n.def.key === 'calories' && <Flame className="w-3 h-3 text-orange-500" />}
+                <span>
+                  {n.def.key === 'calories'
+                    ? `${n.value} ${n.unit}${isPending ? ` ${t.portionCard.estShort}` : ''}`
+                    : `${n.label} ${n.value}${n.unit}`}
+                </span>
+              </span>
+            ))}
+            {meal.components && meal.components.length > 0 && (
+              <span className="text-[11px] font-bold text-stone-500 ml-0.5">
+                ({meal.components.length})
+              </span>
+            )}
 
             {/* Edit intake toggle button for confirmed meals */}
             {!isPending && (
@@ -304,7 +322,7 @@ export function PortionCard({
                 }}
                 className="text-[11px] font-bold text-stone-500 hover:text-stone-800 hover:bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200 transition-colors ml-auto cursor-pointer"
               >
-                {isTrackerOpen ? 'Close Tracker' : 'Edit Intake ✏️'}
+                {isTrackerOpen ? (language === 'th' ? 'ปิดเครื่องมือ' : 'Close Tracker') : (language === 'th' ? 'แก้ไขการทาน ✏️' : 'Edit Intake ✏️')}
               </button>
             )}
           </div>
@@ -319,10 +337,10 @@ export function PortionCard({
             <div>
               <div className="flex items-center gap-1.5 text-xs font-black text-stone-800">
                 <Utensils className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Actual Intake Tracker</span>
+                <span>{language === 'th' ? 'บันทึกการทานจริง' : 'Actual Intake Tracker'}</span>
               </div>
               <p className="text-[11px] text-stone-500 mt-0.5">
-                Record the percentage actually eaten relative to what was originally detected.
+                {language === 'th' ? 'บันทึกเปอร์เซ็นต์ของอาหารที่ทานจริงเทียบกับที่กล้องตรวจพบ' : 'Record the percentage actually eaten relative to what was originally detected.'}
               </p>
             </div>
 
@@ -334,7 +352,7 @@ export function PortionCard({
                 className="text-[11px] font-bold text-emerald-800 bg-emerald-100/80 hover:bg-emerald-200/90 border border-emerald-300 px-2.5 py-1 rounded-xl transition-all cursor-pointer shadow-2xs"
                 title="Sets each slider to the portion recommended by Magic Plate"
               >
-                ✨ Ate recommended amount
+                {language === 'th' ? '✨ ทานตามคำแนะนำ' : '✨ Ate recommended amount'}
               </button>
               <button
                 type="button"
@@ -342,7 +360,7 @@ export function PortionCard({
                 className="text-[11px] font-bold text-stone-700 bg-white hover:bg-stone-100 border border-stone-300 px-2.5 py-1 rounded-xl transition-all cursor-pointer shadow-2xs"
                 title="Sets all sliders to 100%"
               >
-                🍽️ Ate full dish
+                {language === 'th' ? '🍽️ ทานหมดจาน' : '🍽️ Ate full dish'}
               </button>
             </div>
           </div>
@@ -361,23 +379,38 @@ export function PortionCard({
                     key={comp.id}
                     className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2 shadow-2xs"
                   >
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-1.5">
                         <span>{categoryEmoji}</span>
                         <span className="font-extrabold text-stone-900">{comp.name}</span>
                         <span className="text-[10px] text-stone-400">
-                          (Original Detected: {comp.detectedRatio}%)
+                          ({t.portionCard.originalDetected} {comp.detectedRatio}%)
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
-                          Rec: {recPercent}%
+                          {t.portionCard.recShort} {recPercent}%
                         </span>
                         <span className="text-xs font-black text-stone-900 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200 min-w-12 text-center">
-                          Ate {currentVal}%
+                          {t.portionCard.ateShort} {currentVal}%
                         </span>
                       </div>
+                    </div>
+
+                    {/* Multi-nutrient amounts for this food item at current intake % */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {getPresentNutrients(
+                        { nutrients: scaleNutrientMap(comp, currentVal / 100) },
+                        { language, context: 'foodBadge', includeZero: currentVal === 0 }
+                      ).map((n) => (
+                        <span
+                          key={n.def.key}
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${n.def.badgeClass}`}
+                        >
+                          {n.label} {n.value}{n.unit}
+                        </span>
+                      ))}
                     </div>
 
                     {/* Adjustable Slider initialized at recommended % */}
@@ -403,13 +436,13 @@ export function PortionCard({
 
                     <div className="flex items-center justify-between text-[10px] text-stone-500">
                       <span>
-                        Consumed: ~{Math.round(comp.calories * (currentVal / 100))} kcal (of {comp.calories} kcal)
+                        {t.portionCard.consumedLabel} ~{Math.round((extractNutrientMap(comp).calories ?? comp.calories) * (currentVal / 100))} kcal ({t.portionCard.ofTotal} {comp.calories} kcal)
                       </span>
                       {currentVal === recPercent && (
-                        <span className="text-emerald-700 font-bold">Matches Magic Plate recommendation ✓</span>
+                        <span className="text-emerald-700 font-bold">{t.portionCard.matchesRec}</span>
                       )}
                       {currentVal === 100 && recPercent < 100 && (
-                        <span className="text-amber-700 font-bold">Ate full portion</span>
+                        <span className="text-amber-700 font-bold">{t.portionCard.ateFullPortion}</span>
                       )}
                     </div>
                   </div>
@@ -419,7 +452,7 @@ export function PortionCard({
               /* Fallback single whole-dish slider if components not present */
               <div className="bg-white rounded-xl border border-stone-200/90 p-3 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold text-stone-800">
-                  <span>Whole Dish Consumed</span>
+                  <span>{t.portionCard.wholeDishConsumed}</span>
                   <span className="bg-stone-100 px-2 py-0.5 rounded-md">
                     {sliderValues['default'] ?? 75}%
                   </span>
@@ -443,19 +476,26 @@ export function PortionCard({
           <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
               <span className="text-[10px] uppercase font-black text-emerald-800 tracking-wider">
-                Calculated Actual Intake
+                {t.portionCard.calculatedActualIntake}
               </span>
-              <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs font-bold text-stone-800">
-                <span className="text-orange-600 font-black">{liveNutrients.calories} kcal</span>
-                <span>•</span>
-                <span>Sodium {liveNutrients.sodium_mg}mg</span>
-                <span>•</span>
-                <span>Carbs {liveNutrients.carbs_g}g</span>
-                <span>•</span>
-                <span>Protein {liveNutrients.protein_g}g</span>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs font-bold text-stone-800">
+                {getPresentNutrients(liveNutrients, {
+                  language,
+                  context: 'report',
+                  includeZero: true,
+                }).map((n) => (
+                  <span
+                    key={n.def.key}
+                    className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${n.def.badgeClass}`}
+                  >
+                    {n.def.key === 'calories'
+                      ? `${n.value} ${n.unit}`
+                      : `${n.label} ${n.value}${n.unit}`}
+                  </span>
+                ))}
               </div>
-              <span className="text-[10px] text-stone-500">
-                Originally detected: {meal.estimated_calories || meal.calories} kcal
+              <span className="text-[10px] text-stone-500 block mt-1">
+                {t.portionCard.originallyDetected} {meal.estimated_calories || meal.calories} kcal
               </span>
             </div>
 
@@ -466,7 +506,7 @@ export function PortionCard({
               className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50"
             >
               <CheckCircle className="w-3.5 h-3.5" />
-              <span>{isSubmitting ? 'Saving...' : 'Confirm Actual Intake'}</span>
+              <span>{isSubmitting ? (language === 'th' ? 'กำลังบันทึก...' : 'Saving...') : (language === 'th' ? 'ยืนยันการทานจริง' : 'Confirm Actual Intake')}</span>
             </button>
           </div>
         </div>
