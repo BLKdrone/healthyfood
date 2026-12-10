@@ -29,7 +29,7 @@ export interface NutrientDefinition {
   /**
    * General daily guideline for an adult on ~2,000 kcal (free plan). 'limit' = stay under it
    * (bar turns amber/red as you approach it); 'goal' = try to reach it.
-   * Core nutrients use the user's daily targets instead. Doctors will override these per patient later.
+   * On a subscription plan, a doctor-set amount replaces this (see resolveNutrientLimits).
    */
   dailyGuide?: { amount: number; kind: 'limit' | 'goal' };
 }
@@ -43,6 +43,7 @@ export interface NutrientDefinition {
 export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   {
     key: 'calories',
+    dailyGuide: { amount: 2000, kind: 'limit' },
     labelEn: 'Calories',
     labelTh: 'พลังงาน',
     unitEn: 'kcal',
@@ -58,6 +59,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'protein_g',
+    dailyGuide: { amount: 90, kind: 'goal' },
     labelEn: 'Protein',
     labelTh: 'โปรตีน',
     unitEn: 'g',
@@ -73,6 +75,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'carbs_g',
+    dailyGuide: { amount: 175, kind: 'limit' },
     labelEn: 'Carbs',
     labelTh: 'คาร์บ',
     unitEn: 'g',
@@ -88,6 +91,7 @@ export const TRACKED_NUTRIENTS: NutrientDefinition[] = [
   },
   {
     key: 'sodium_mg',
+    dailyGuide: { amount: 1800, kind: 'limit' },
     labelEn: 'Sodium',
     labelTh: 'โซเดียม',
     unitEn: 'mg',
@@ -203,6 +207,45 @@ export function normalizeTrackedKeys(keys: readonly string[] | null | undefined)
   chosen.add('calories');
   return TRACKED_NUTRIENTS.filter((d) => chosen.has(d.key)).map((d) => d.key);
 }
+
+/** Who decided a nutrient's daily amount. */
+export type LimitSource = 'guideline' | 'doctor';
+
+/** The daily amount a user is measured against for one nutrient. */
+export interface NutrientLimit {
+  key: string;
+  amount: number;
+  kind: 'limit' | 'goal';
+  source: LimitSource;
+}
+
+export type UserPlan = 'free' | 'subscription';
+
+/**
+ * Works out every nutrient's daily amount for a user.
+ * Free plan: always the general guideline. Subscription: a doctor-set amount wins where one exists.
+ */
+export function resolveNutrientLimits(
+  plan: UserPlan,
+  doctorAmounts: Record<string, number> = {}
+): Record<string, NutrientLimit> {
+  const result: Record<string, NutrientLimit> = {};
+  for (const def of TRACKED_NUTRIENTS) {
+    if (!def.dailyGuide) continue;
+    const doctorAmount = plan === 'subscription' ? doctorAmounts[def.key] : undefined;
+    const useDoctor = typeof doctorAmount === 'number' && Number.isFinite(doctorAmount) && doctorAmount > 0;
+    result[def.key] = {
+      key: def.key,
+      amount: useDoctor ? doctorAmount : def.dailyGuide.amount,
+      kind: def.dailyGuide.kind,
+      source: useDoctor ? 'doctor' : 'guideline',
+    };
+  }
+  return result;
+}
+
+/** Guideline limits, used for guests and before a user's own limits have loaded. */
+export const GUIDELINE_LIMITS = resolveNutrientLimits('free');
 
 export interface NutrientSource {
   calories?: number;

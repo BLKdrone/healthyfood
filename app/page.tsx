@@ -12,7 +12,8 @@ import { StreakModal } from '@/components/streak/StreakModal';
 import { fireConfetti } from '@/components/effects/Confetti';
 import { formatDateKey } from '@/components/calendar/MealPlannerCalendar';
 import { DataLayer } from '@/lib/data-layer';
-import type { Meal, DailyTargets, Profile } from '@/lib/mock-data';
+import type { Meal, Profile } from '@/lib/mock-data';
+import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
 import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
@@ -56,12 +57,13 @@ function formatDisplayDate(date: Date, lang: string): string {
 function HomePageContent() {
   const { t, language } = useTranslation();
   const trackedNutrients = useTrackedNutrients();
+  // Daily amounts: general guideline (free plan) or doctor-set (subscription)
+  const limits = useNutrientLimits();
   const searchParams = useSearchParams();
   const dateParam = searchParams.get('date');
   const celebrateParam = searchParams.get('celebrate');
 
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [targets, setTargets] = useState<DailyTargets | null>(null);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [waterGlasses, setWaterGlasses] = useState<number>(6);
   const [selectedDate, setSelectedDate] = useState<Date>(() => {
@@ -98,10 +100,8 @@ function HomePageContent() {
   useEffect(() => {
     async function loadData() {
       const p = await DataLayer.getProfile();
-      const tData = await DataLayer.getDailyTargets();
       const m = await DataLayer.getMeals();
       setProfile(p);
-      setTargets(tData);
       setMeals(m);
 
       // Check if any meal is older than 30 minutes and still pending intake
@@ -196,26 +196,28 @@ function HomePageContent() {
   const totalProtein = confirmedNutrients.protein_g ?? 0;
 
   // Tracked optional nutrients (fat, sugar, ...): shown as bars like sodium/carbs/protein,
-  // measured against the general daily guideline (limit or goal) from the nutrient list.
+  // measured against the user's daily amount (limit or goal).
   const extraDailyNutrients = useMemo(
     () =>
-      TRACKED_NUTRIENTS.filter((def) => !def.core && def.dailyGuide && trackedNutrients.includes(def.key)).map((def) => ({
+      TRACKED_NUTRIENTS.filter((def) => !def.core && limits[def.key] && trackedNutrients.includes(def.key)).map((def) => ({
         def,
-        guide: def.dailyGuide!,
+        guide: limits[def.key],
         label: language === 'th' ? def.labelTh : def.labelEn,
         unit: language === 'th' ? def.unitTh : def.unitEn,
         current: confirmedNutrients[def.key] ?? 0,
       })),
-    [confirmedNutrients, language, trackedNutrients]
+    [confirmedNutrients, language, trackedNutrients, limits]
   );
 
   // Pending estimated intake
   const pendingCalories = pendingMeals.reduce((sum, m) => sum + (m.estimated_calories || m.calories), 0);
 
-  const calorieTarget = targets?.calorie_target || 2000;
-  const sodiumLimit = targets?.sodium_limit_mg || 1800;
-  const carbsLimit = targets?.carbs_limit_g || 175;
-  const proteinTarget = targets?.protein_target_g || 90;
+  const calorieTarget = limits.calories.amount;
+  const sodiumLimit = limits.sodium_mg.amount;
+  const carbsLimit = limits.carbs_g.amount;
+  const proteinTarget = limits.protein_g.amount;
+  // Show who set the daily amounts: any doctor-set tracked nutrient means "Set by your doctor".
+  const hasDoctorLimits = trackedNutrients.some((key) => limits[key]?.source === 'doctor');
 
   // Calorie ring metrics
   const calPercent = Math.min((totalCalories / calorieTarget) * 100, 100);
@@ -481,6 +483,9 @@ function HomePageContent() {
 
             {/* Mini Nutrient Indicator Bars */}
             <div className="w-full space-y-3.5 mt-4 pt-4 border-t border-stone-100 text-left">
+              <p className="text-[11px] font-semibold text-stone-500">
+                {hasDoctorLimits ? t.limits.sourceDoctor : t.limits.sourceGuideline}
+              </p>
               {trackedNutrients.includes('sodium_mg') && (
                 <ProgressBar
                   label={t.home.sodiumTitle}

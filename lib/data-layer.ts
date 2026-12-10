@@ -17,7 +17,15 @@ import {
   type FoodComponent,
 } from './mock-data';
 import { scheduleIntakeReminder, cancelIntakeReminder } from './notifications';
-import { extractNutrientMap, scaleNutrientMap, sumNutrientMaps } from './nutrition/nutrients';
+import {
+  extractNutrientMap,
+  scaleNutrientMap,
+  sumNutrientMaps,
+  resolveNutrientLimits,
+  GUIDELINE_LIMITS,
+  type NutrientLimit,
+  type UserPlan,
+} from './nutrition/nutrients';
 
 export interface StreakInfo {
   currentStreak: number;
@@ -203,6 +211,7 @@ export const DataLayer = {
             : '',
           badges: Array.isArray(data.badges) && data.badges.length > 0 ? data.badges : LOCKED_BADGES,
           tracked_nutrients: Array.isArray(data.tracked_nutrients) ? data.tracked_nutrients : undefined,
+          plan: data.plan === 'subscription' ? 'subscription' : 'free',
         };
       }
     }
@@ -212,6 +221,33 @@ export const DataLayer = {
       ...stored,
       badges: stored.badges && stored.badges.length > 0 ? stored.badges : INITIAL_PROFILE.badges,
     };
+  },
+
+  /**
+   * The daily amount for every nutrient, for the current user.
+   * Free plan / guests: general guideline. Subscription: doctor-set amounts win where they exist.
+   */
+  async getNutrientLimits(): Promise<Record<string, NutrientLimit>> {
+    const cloud = await getCloudSession();
+    if (!cloud) return GUIDELINE_LIMITS;
+
+    const profile = await this.getProfile();
+    const plan: UserPlan = profile.plan === 'subscription' ? 'subscription' : 'free';
+    if (plan === 'free') return GUIDELINE_LIMITS;
+
+    const { data, error } = await cloud.supabase
+      .from('nutrient_limits')
+      .select('nutrient_key, amount')
+      .eq('user_id', cloud.user.id);
+    if (error) {
+      console.error('Could not load your nutrient limits:', error.message);
+      return GUIDELINE_LIMITS;
+    }
+    const doctorAmounts: Record<string, number> = {};
+    for (const row of data ?? []) {
+      doctorAmounts[row.nutrient_key] = Number(row.amount);
+    }
+    return resolveNutrientLimits(plan, doctorAmounts);
   },
 
   async getGoals(): Promise<Goal[]> {

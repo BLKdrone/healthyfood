@@ -10,8 +10,9 @@ import { fireConfetti } from '@/components/effects/Confetti';
 import { DataLayer } from '@/lib/data-layer';
 import type { Goal, RxSuggestion, Meal } from '@/lib/mock-data';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
-import { getPresentNutrients } from '@/lib/nutrition/nutrients';
+import { getPresentNutrients, sumNutrientMaps } from '@/lib/nutrition/nutrients';
 import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
+import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
 import {
   ShieldCheck,
   CheckCircle2,
@@ -25,6 +26,8 @@ import {
 export default function PrescriptionPage() {
   const { t, language } = useTranslation();
   const trackedNutrients = useTrackedNutrients();
+  // Daily amounts: general guideline (free plan) or doctor-set (subscription)
+  const limits = useNutrientLimits();
   const [goals, setGoals] = useState<Goal[]>([]);
   const [rxSuggestions, setRxSuggestions] = useState<RxSuggestion[]>([]);
   const [meals, setMeals] = useState<Meal[]>([]);
@@ -60,10 +63,14 @@ export default function PrescriptionPage() {
     fireConfetti({ particleCount: 15 });
   };
 
-  // Sodium actually eaten today: only today's meals, and only once their intake is confirmed.
-  const consumedSodium = DataLayer.filterMealsByDate(meals, new Date())
-    .filter((m) => m.status !== 'pending_intake')
-    .reduce((sum, m) => sum + m.sodium_mg, 0);
+  // What was actually eaten today: only today's meals, and only once their intake is confirmed.
+  const todayConfirmed = sumNutrientMaps(
+    DataLayer.filterMealsByDate(meals, new Date()).filter((m) => m.status !== 'pending_intake')
+  );
+  const consumedSodium = todayConfirmed.sodium_mg ?? 0;
+  const consumedSugar = todayConfirmed.sugar_g ?? 0;
+  const sodiumLimit = limits.sodium_mg.amount;
+  const sugarLimit = limits.sugar_g.amount;
 
   const checklistItems = [
     {
@@ -225,15 +232,15 @@ export default function PrescriptionPage() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-stone-700">{t.prescription.sodiumLimit}</span>
                 <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-                  {Math.round((consumedSodium / 1800) * 100)}% {t.prescription.sodiumUsed}
+                  {Math.round((consumedSodium / sodiumLimit) * 100)}% {t.prescription.sodiumUsed}
                 </span>
               </div>
               <div className="text-xl font-black text-stone-900">
-                {consumedSodium} <span className="text-xs font-normal text-stone-500">/ 1,800 mg</span>
+                {consumedSodium} <span className="text-xs font-normal text-stone-500">/ {sodiumLimit.toLocaleString()} mg</span>
               </div>
-              <ProgressBar current={consumedSodium} max={1800} autoStatusColor size="sm" showValues={false} />
+              <ProgressBar current={consumedSodium} max={sodiumLimit} autoStatusColor size="sm" showValues={false} />
               <p className="text-[11px] text-stone-500">
-                {Math.max(1800 - consumedSodium, 0)} {t.prescription.sodiumRemaining}
+                {Math.max(sodiumLimit - consumedSodium, 0)} {t.prescription.sodiumRemaining}
               </p>
             </Card>
 
@@ -242,13 +249,13 @@ export default function PrescriptionPage() {
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-stone-700">{t.prescription.sugarCap}</span>
                 <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-                  {t.prescription.sugarSafe}
+                  {Math.round((consumedSugar / sugarLimit) * 100)}% {t.prescription.sodiumUsed}
                 </span>
               </div>
               <div className="text-xl font-black text-stone-900">
-                12 <span className="text-xs font-normal text-stone-500">/ 25 g</span>
+                {consumedSugar} <span className="text-xs font-normal text-stone-500">/ {sugarLimit} g</span>
               </div>
-              <ProgressBar current={12} max={25} autoStatusColor size="sm" showValues={false} />
+              <ProgressBar current={consumedSugar} max={sugarLimit} autoStatusColor size="sm" showValues={false} />
               <p className="text-[11px] text-stone-500">{t.prescription.sugarHint}</p>
             </Card>
 

@@ -285,4 +285,17 @@ export const enDictionary: TranslationDictionary = {
     leagueTitle: 'League Standing',
     badgesTitle: 'Earned Badges',
   },
+  limits: {
+    title: 'My daily limits',
+    planFree: 'Free plan',
+    planSubscription: 'Subscription',
+    descFree: 'Your limits follow general guidelines for healthy adults. With a subscription, your doctor can set them for your health needs.',
+    descSubscription: 'Your doctor can set these limits for your health needs. Any limit your doctor has not set follows general guidelines.',
+    sourceGuideline: 'Daily limits: general guideline',
+    sourceDoctor: 'Daily limits: set by your doctor',
+    tagGuideline: 'Guideline',
+    tagDoctor: 'Your doctor',
+    max: 'Max',
+    goal: 'Goal',
+  },
 };

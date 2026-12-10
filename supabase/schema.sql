@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   avatar_mascot TEXT NOT NULL DEFAULT 'happy',
   badges JSONB,
   tracked_nutrients TEXT[] NOT NULL DEFAULT ARRAY['calories', 'protein_g', 'carbs_g', 'sodium_mg'],
+  -- 'free' = general-guideline limits; 'subscription' = doctor can set limits (admin-only column)
+  plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'subscription')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -250,6 +252,40 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- ==============================================================================
+-- PLANS & DOCTOR-SET NUTRIENT LIMITS
+-- ==============================================================================
+
+-- Users may only change the profile columns the app edits; `plan` is admin-only.
+-- When a new user-editable column is added to profiles, add it to this list.
+REVOKE UPDATE ON public.profiles FROM anon, authenticated;
+GRANT UPDATE (
+  display_name, avatar_url, avatar_mascot,
+  streak_count, best_streak, streak_freezes,
+  xp, level, level_name, league, badges,
+  tracked_nutrients, updated_at
+) ON public.profiles TO authenticated;
+-- Profiles are created by the sign-up trigger, never by users.
+REVOKE INSERT ON public.profiles FROM anon, authenticated;
+
+-- One row per patient per nutrient; used only on the 'subscription' plan.
+CREATE TABLE IF NOT EXISTS public.nutrient_limits (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  nutrient_key TEXT NOT NULL,
+  amount NUMERIC NOT NULL CHECK (amount > 0),
+  set_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  note TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, nutrient_key)
+);
+
+ALTER TABLE public.nutrient_limits ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users can view own nutrient limits"
+  ON public.nutrient_limits FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
 
 -- ==============================================================================
 -- PRIVATE MEAL PHOTO STORAGE

@@ -13,6 +13,7 @@ import { login, signup, logout } from './actions';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
 import { TRACKED_NUTRIENTS, normalizeTrackedKeys } from '@/lib/nutrition/nutrients';
+import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
 import {
   Lock,
   Mail,
@@ -107,6 +108,9 @@ export default function LoginPage() {
   };
 
   const trackedKeys = normalizeTrackedKeys(profile?.tracked_nutrients);
+  // Read-only: free plan = general guideline, subscription = doctor-set where available
+  const limits = useNutrientLimits();
+  const isSubscription = profile?.plan === 'subscription';
 
   const handleToggleNutrient = async (key: string) => {
     if (!profile || key === 'calories') return;
@@ -458,6 +462,59 @@ export default function LoginPage() {
               );
             })}
           </div>
+        </Card>
+      )}
+
+      {/* My daily limits (read-only) + plan badge */}
+      {profile && (
+        <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">
+                {t.limits.title}
+              </h3>
+            </div>
+            <span
+              className={`text-[11px] font-black px-2.5 py-0.5 rounded-full border ${
+                isSubscription
+                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                  : 'bg-stone-100 text-stone-600 border-stone-300'
+              }`}
+            >
+              {isSubscription ? t.limits.planSubscription : t.limits.planFree}
+            </span>
+          </div>
+          <p className="text-xs text-stone-500 mb-3">
+            {isSubscription ? t.limits.descSubscription : t.limits.descFree}
+          </p>
+          <ul className="divide-y divide-stone-100">
+            {TRACKED_NUTRIENTS.filter((def) => trackedKeys.includes(def.key) && limits[def.key]).map((def) => {
+              const limit = limits[def.key];
+              const unit = language === 'th' ? def.unitTh : def.unitEn;
+              return (
+                <li key={def.key} className="flex items-center justify-between gap-2 py-2 text-xs">
+                  <span className={`font-bold px-2 py-0.5 rounded-lg border ${def.badgeClass}`}>
+                    {language === 'th' ? def.labelTh : def.labelEn}
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="font-black text-stone-900">
+                      {limit.kind === 'limit' ? t.limits.max : t.limits.goal} {limit.amount.toLocaleString()} {unit}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border ${
+                        limit.source === 'doctor'
+                          ? 'bg-sky-50 text-sky-800 border-sky-200'
+                          : 'bg-stone-50 text-stone-500 border-stone-200'
+                      }`}
+                    >
+                      {limit.source === 'doctor' ? t.limits.tagDoctor : t.limits.tagGuideline}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
         </Card>
       )}
 

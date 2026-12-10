@@ -106,6 +106,8 @@ export interface Profile {
   badges: Badge[];
   /** Nutrient keys the user chose to see (see lib/nutrition/nutrients.ts). Missing = the default core set. */
   tracked_nutrients?: string[];
+  /** 'free' = general-guideline limits; 'subscription' = doctor can set limits. Only the admin can change it. */
+  plan?: 'free' | 'subscription';
 }
 
 export interface Goal {

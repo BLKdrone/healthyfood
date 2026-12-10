@@ -14,6 +14,7 @@ import type { NextMealOption, Meal } from '@/lib/mock-data';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { extractNutrientMap, getPresentNutrients, sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
 import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
+import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
 import {
   Sparkles,
   CheckCircle2,
@@ -27,6 +28,8 @@ export default function NextMealPage() {
   const router = useRouter();
   const { t, language } = useTranslation();
   const trackedNutrients = useTrackedNutrients();
+  // Daily amounts: general guideline (free plan) or doctor-set (subscription)
+  const limits = useNutrientLimits();
   const [options, setOptions] = useState<NextMealOption[]>([]);
   const [selectedId, setSelectedId] = useState<string>('opt-low-sodium');
   const [isChosenModalOpen, setIsChosenModalOpen] = useState<boolean>(false);
@@ -45,12 +48,12 @@ export default function NextMealPage() {
 
   const selectedOption = options.find((o) => o.id === selectedId) || options[0];
 
-  // Daily budget baselines
+  // Daily budget from the user's limits
   const dailyBudget = {
-    calories: 2000,
-    sodium: 1800,
-    carbs: 175,
-    protein: 90,
+    calories: limits.calories.amount,
+    sodium: limits.sodium_mg.amount,
+    carbs: limits.carbs_g.amount,
+    protein: limits.protein_g.amount,
   };
 
   // Filter meals for the selected date
@@ -81,12 +84,12 @@ export default function NextMealPage() {
   const consumedProtein = confirmedDayMeals.reduce((sum, m) => sum + m.protein_g, 0);
 
   // Tracked optional nutrients (fat, sugar, ...): same budget cards as sodium/carbs/protein,
-  // measured against the general daily guideline (limit or goal) from the nutrient list.
+  // measured against the user's daily amount (limit or goal).
   const extraNutrientRows = useMemo(() => {
     const consumed = sumNutrientMaps(confirmedDayMeals);
     const optionMap = selectedOption ? extractNutrientMap(selectedOption) : {};
-    return TRACKED_NUTRIENTS.filter((def) => !def.core && def.dailyGuide && trackedNutrients.includes(def.key)).map((def) => {
-      const guide = def.dailyGuide!;
+    return TRACKED_NUTRIENTS.filter((def) => !def.core && limits[def.key] && trackedNutrients.includes(def.key)).map((def) => {
+      const guide = limits[def.key];
       const withMeal = (consumed[def.key] ?? 0) + (optionMap[def.key] ?? 0);
       return {
         def,
@@ -97,7 +100,7 @@ export default function NextMealPage() {
         remaining: guide.amount - withMeal,
       };
     });
-  }, [confirmedDayMeals, selectedOption, trackedNutrients, language]);
+  }, [confirmedDayMeals, selectedOption, trackedNutrients, language, limits]);
 
   // Baseline remaining before this meal
   const baselineRemaining = {

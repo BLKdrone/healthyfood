@@ -296,4 +296,17 @@ export interface TranslationDictionary {
     leagueTitle: string;
     badgesTitle: string;
   };
+  limits: {
+    title: string;
+    planFree: string;
+    planSubscription: string;
+    descFree: string;
+    descSubscription: string;
+    sourceGuideline: string;
+    sourceDoctor: string;
+    tagGuideline: string;
+    tagDoctor: string;
+    max: string;
+    goal: string;
+  };
 }
