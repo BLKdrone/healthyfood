@@ -9,8 +9,15 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   email TEXT,
   display_name TEXT DEFAULT 'Plate Pal Friend',
   avatar_url TEXT,
-  streak_count INT NOT NULL DEFAULT 5,
-  level INT NOT NULL DEFAULT 3,
+  streak_count INT NOT NULL DEFAULT 0,
+  best_streak INT NOT NULL DEFAULT 0,
+  streak_freezes INT NOT NULL DEFAULT 0,
+  xp INT NOT NULL DEFAULT 0,
+  level INT NOT NULL DEFAULT 1,
+  level_name TEXT NOT NULL DEFAULT 'Beginner Eater',
+  league TEXT NOT NULL DEFAULT 'Bronze',
+  avatar_mascot TEXT NOT NULL DEFAULT 'happy',
+  badges JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -53,7 +60,18 @@ CREATE TABLE IF NOT EXISTS public.meals (
   carbs_g INT NOT NULL DEFAULT 0,
   protein_g INT NOT NULL DEFAULT 0,
   friendly_note TEXT,
-  logged_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  logged_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- Intake tracking ("how much did you actually eat")
+  status TEXT CHECK (status IN ('pending_intake', 'intake_confirmed')),
+  intake_confirmed_at TIMESTAMPTZ,
+  reminder_scheduled_at TIMESTAMPTZ,
+  components JSONB,
+  estimated_calories INT,
+  estimated_sodium_mg INT,
+  estimated_carbs_g INT,
+  estimated_protein_g INT,
+  nutrients JSONB,
+  estimated_nutrients JSONB
 );
 
 -- 5. USER POINTS TABLE

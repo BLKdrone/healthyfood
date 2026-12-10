@@ -121,7 +121,7 @@ export function Sidebar() {
               {profile?.display_name || 'Plate Pal Friend'}
             </h5>
             <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1">
-              <Award className="w-3 h-3" /> Lv. {profile?.level || 3} • {profile?.league || 'Gold'}
+              <Award className="w-3 h-3" /> Lv. {profile?.level ?? 1} • {profile?.league ?? 'Bronze'}
             </span>
           </div>
         </div>
@@ -133,7 +133,7 @@ export function Sidebar() {
               <Flame className="w-3 h-3 fill-orange-400" /> {t.home.streakPill}
             </span>
             <span className="text-xs font-black text-orange-950">
-              {streakInfo?.currentStreak ?? profile?.streak_count ?? 5} {t.home.streakPill.includes('วัน') ? 'วัน' : 'Days'}
+              {streakInfo?.currentStreak ?? profile?.streak_count ?? 0} {t.home.streakPill.includes('วัน') ? 'วัน' : 'Days'}
             </span>
           </div>
           <div className="bg-amber-50/80 rounded-xl p-1.5 border border-amber-200/60">
@@ -141,7 +141,7 @@ export function Sidebar() {
               <Zap className="w-3 h-3 fill-amber-400" /> Total XP
             </span>
             <span className="text-xs font-black text-amber-950">
-              {profile?.xp || 480} XP
+              {profile?.xp ?? 0} XP
             </span>
           </div>
         </div>

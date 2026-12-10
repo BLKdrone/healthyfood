@@ -265,7 +265,7 @@ function HomePageContent() {
         <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end flex-wrap">
 
           <Chip
-            label={`${streakInfo?.currentStreak ?? profile?.streak_count ?? 5} ${t.home.streakPill}`}
+            label={`${streakInfo?.currentStreak ?? profile?.streak_count ?? 0} ${t.home.streakPill}`}
             variant="peach"
             active
             icon={
@@ -281,7 +281,7 @@ function HomePageContent() {
             size="md"
           />
           <Chip
-            label={`${t.home.levelPill} ${profile?.level || 3} ${profile?.league ? `• ${profile.league}` : 'Pro'}`}
+            label={`${t.home.levelPill} ${profile?.level ?? 1} • ${profile?.league ?? 'Bronze'}`}
             variant="butter"
             active
             icon={<Award className="w-4 h-4 text-amber-600" />}

@@ -2,6 +2,7 @@ import { isSupabaseConfigured, createClient } from './supabase/client';
 import {
   INITIAL_PROFILE,
   DEMO_PROFILES,
+  DEFAULT_BADGES,
   INITIAL_DAILY_TARGETS,
   INITIAL_GOALS,
   INITIAL_MEALS,
@@ -59,41 +60,130 @@ function setStored<T>(key: string, value: T): void {
   }
 }
 
+function removeStored(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** Returns the Supabase client and signed-in user, or null in guest/demo mode. */
+async function getCloudSession() {
+  if (!isSupabaseConfigured()) return null;
+  const supabase = createClient();
+  if (!supabase) return null;
+  const { data: { user } } = await supabase.auth.getUser();
+  return user ? { supabase, user } : null;
+}
+
+/** Badges for a brand-new cloud account: all locked. */
+const LOCKED_BADGES = DEFAULT_BADGES.map((b) => ({ ...b, unlocked: false, date_unlocked: undefined }));
+
+const toInt = (n: number | undefined | null) => (n === undefined || n === null ? null : Math.round(n));
+
+/** Converts a Meal into the columns of the Supabase `meals` table. */
+function mealToRow(meal: Meal) {
+  return {
+    title: meal.title,
+    meal_type: meal.meal_type,
+    image_url: meal.image_url,
+    portion_score: meal.portion_score,
+    calories: toInt(meal.calories) ?? 0,
+    sodium_mg: toInt(meal.sodium_mg) ?? 0,
+    carbs_g: toInt(meal.carbs_g) ?? 0,
+    protein_g: toInt(meal.protein_g) ?? 0,
+    friendly_note: meal.friendly_note,
+    logged_at: meal.logged_at,
+    status: meal.status ?? null,
+    intake_confirmed_at: meal.intake_confirmed_at ?? null,
+    reminder_scheduled_at: meal.reminder_scheduled_at ?? null,
+    components: meal.components ?? null,
+    estimated_calories: toInt(meal.estimated_calories),
+    estimated_sodium_mg: toInt(meal.estimated_sodium_mg),
+    estimated_carbs_g: toInt(meal.estimated_carbs_g),
+    estimated_protein_g: toInt(meal.estimated_protein_g),
+    nutrients: meal.nutrients ?? null,
+    estimated_nutrients: meal.estimated_nutrients ?? null,
+  };
+}
+
+/** Converts a row of the Supabase `meals` table into a Meal. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rowToMeal(m: any): Meal {
+  return {
+    id: m.id,
+    title: m.title,
+    meal_type: m.meal_type,
+    image_url: m.image_url ?? '',
+    portion_score: Number(m.portion_score),
+    calories: m.calories,
+    sodium_mg: m.sodium_mg,
+    carbs_g: m.carbs_g,
+    protein_g: m.protein_g,
+    friendly_note: m.friendly_note ?? '',
+    logged_at: m.logged_at,
+    time_label: new Date(m.logged_at).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    status: m.status ?? undefined,
+    intake_confirmed_at: m.intake_confirmed_at ?? undefined,
+    reminder_scheduled_at: m.reminder_scheduled_at ?? undefined,
+    components: m.components ?? undefined,
+    estimated_calories: m.estimated_calories ?? undefined,
+    estimated_sodium_mg: m.estimated_sodium_mg ?? undefined,
+    estimated_carbs_g: m.estimated_carbs_g ?? undefined,
+    estimated_protein_g: m.estimated_protein_g ?? undefined,
+    nutrients: m.nutrients ?? undefined,
+    estimated_nutrients: m.estimated_nutrients ?? undefined,
+  };
+}
+
 export const DataLayer = {
   isLive(): boolean {
     return isSupabaseConfigured();
   },
 
+  /**
+   * Whether this user may run an AI meal scan: always in local demo mode (no Supabase),
+   * otherwise only when signed in. The server enforces the same rule in analyzeMeal.
+   */
+  async canScanMeals(): Promise<boolean> {
+    if (!this.isLive()) return true;
+    return (await getCloudSession()) !== null;
+  },
+
   async getProfile(): Promise<Profile> {
-    if (this.isLive()) {
-      const supabase = createClient();
-      if (supabase) {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const { data } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', user.id)
-            .single();
-          if (data) {
-            return {
-              id: data.id,
-              email: data.email ?? user.email ?? '',
-              display_name: data.display_name ?? 'Plate Pal Friend',
-              avatar_url: data.avatar_url ?? INITIAL_PROFILE.avatar_url,
-              avatar_mascot: data.avatar_mascot ?? INITIAL_PROFILE.avatar_mascot,
-              streak_count: data.streak_count ?? 5,
-              best_streak: data.best_streak ?? 12,
-              streak_freezes: data.streak_freezes ?? 1,
-              xp: data.xp ?? 480,
-              level: data.level ?? 3,
-              level_name: data.level_name ?? 'Portion Pro',
-              league: data.league ?? 'Gold',
-              joined_date: data.joined_date ?? 'Oct 2026',
-              badges: INITIAL_PROFILE.badges,
-            };
-          }
-        }
+    const cloud = await getCloudSession();
+    if (cloud) {
+      const { supabase, user } = cloud;
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .single();
+      if (data) {
+        // Defaults here are for a brand-new account, not the demo profile.
+        return {
+          id: data.id,
+          email: data.email ?? user.email ?? '',
+          display_name: data.display_name ?? 'Plate Pal Friend',
+          avatar_url: data.avatar_url ?? INITIAL_PROFILE.avatar_url,
+          avatar_mascot: data.avatar_mascot ?? 'happy',
+          streak_count: data.streak_count ?? 0,
+          best_streak: data.best_streak ?? 0,
+          streak_freezes: data.streak_freezes ?? 0,
+          xp: data.xp ?? 0,
+          level: data.level ?? 1,
+          level_name: data.level_name ?? 'Beginner Eater',
+          league: data.league ?? 'Bronze',
+          joined_date: data.created_at
+            ? new Date(data.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+            : '',
+          badges: Array.isArray(data.badges) && data.badges.length > 0 ? data.badges : LOCKED_BADGES,
+        };
       }
     }
     const stored = getStored<Profile>(STORAGE_KEYS.PROFILE, INITIAL_PROFILE);
@@ -169,33 +259,18 @@ export const DataLayer = {
   },
 
   async getMeals(): Promise<Meal[]> {
-    if (this.isLive()) {
-      const supabase = createClient();
-      if (supabase) {
-        const { data } = await supabase
-          .from('meals')
-          .select('*')
-          .order('logged_at', { ascending: false });
-        if (data && data.length > 0) {
-          return data.map((m: any) => ({
-            id: m.id,
-            title: m.title,
-            meal_type: m.meal_type,
-            image_url: m.image_url ?? '',
-            portion_score: Number(m.portion_score),
-            calories: m.calories,
-            sodium_mg: m.sodium_mg,
-            carbs_g: m.carbs_g,
-            protein_g: m.protein_g,
-            friendly_note: m.friendly_note ?? '',
-            logged_at: m.logged_at,
-            time_label: new Date(m.logged_at).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            }),
-          }));
-        }
+    const cloud = await getCloudSession();
+    if (cloud) {
+      // Signed-in users only ever see their own cloud meals, even when there are none yet.
+      const { data, error } = await cloud.supabase
+        .from('meals')
+        .select('*')
+        .order('logged_at', { ascending: false });
+      if (error) {
+        console.error('Could not load meals:', error.message);
+        return [];
       }
+      return (data ?? []).map(rowToMeal);
     }
     return getStored<Meal[]>(STORAGE_KEYS.MEALS, INITIAL_MEALS);
   },
@@ -234,42 +309,33 @@ export const DataLayer = {
       estimated_nutrients,
     };
 
+    const cloud = await getCloudSession();
+    const currentMeals = await this.getMeals();
+
+    if (cloud) {
+      const { data, error } = await cloud.supabase
+        .from('meals')
+        .insert({ user_id: cloud.user.id, ...mealToRow(newMeal) })
+        .select()
+        .single();
+      if (error) {
+        console.error('Could not save meal to your account:', error.message);
+      }
+      if (data) {
+        newMeal.id = data.id;
+      }
+    }
+
+    // Schedule after the cloud insert so the reminder uses the final meal id.
     if (newMeal.status === 'pending_intake') {
       scheduleIntakeReminder(newMeal.id, newMeal.title, newMeal.logged_at);
     }
 
-    if (this.isLive()) {
-      const supabase = createClient();
-      if (supabase) {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          const { data } = await supabase
-            .from('meals')
-            .insert({
-              user_id: user.id,
-              title: newMeal.title,
-              meal_type: newMeal.meal_type,
-              image_url: newMeal.image_url,
-              portion_score: newMeal.portion_score,
-              calories: newMeal.calories,
-              sodium_mg: newMeal.sodium_mg,
-              carbs_g: newMeal.carbs_g,
-              protein_g: newMeal.protein_g,
-              friendly_note: newMeal.friendly_note,
-              logged_at: newMeal.logged_at,
-            })
-            .select()
-            .single();
-          if (data) {
-            newMeal.id = data.id;
-          }
-        }
-      }
-    }
-
-    const currentMeals = await this.getMeals();
     const updatedMeals = [newMeal, ...currentMeals];
-    setStored(STORAGE_KEYS.MEALS, updatedMeals);
+    // Signed-in users' meals live in the cloud only, so they never linger on a shared device.
+    if (!cloud) {
+      setStored(STORAGE_KEYS.MEALS, updatedMeals);
+    }
 
     // Duolingo-style XP and streak reward
     try {
@@ -360,11 +426,10 @@ export const DataLayer = {
 
   async deleteMeal(id: string): Promise<void> {
     cancelIntakeReminder(id);
-    if (this.isLive()) {
-      const supabase = createClient();
-      if (supabase) {
-        await supabase.from('meals').delete().eq('id', id);
-      }
+    const cloud = await getCloudSession();
+    if (cloud) {
+      await cloud.supabase.from('meals').delete().eq('id', id);
+      return;
     }
     const currentMeals = await this.getMeals();
     const updatedMeals = currentMeals.filter((m) => m.id !== id);
@@ -423,8 +488,29 @@ export const DataLayer = {
     // Cancel 30-min reminder
     cancelIntakeReminder(mealId);
 
-    const updatedMeals = currentMeals.map((m) => (m.id === mealId ? updatedMeal : m));
-    setStored(STORAGE_KEYS.MEALS, updatedMeals);
+    const cloud = await getCloudSession();
+    if (cloud) {
+      const row = mealToRow(updatedMeal);
+      const { error } = await cloud.supabase
+        .from('meals')
+        .update({
+          status: row.status,
+          intake_confirmed_at: row.intake_confirmed_at,
+          components: row.components,
+          calories: row.calories,
+          sodium_mg: row.sodium_mg,
+          carbs_g: row.carbs_g,
+          protein_g: row.protein_g,
+          nutrients: row.nutrients,
+        })
+        .eq('id', mealId);
+      if (error) {
+        console.error('Could not save intake to your account:', error.message);
+      }
+    } else {
+      const updatedMeals = currentMeals.map((m) => (m.id === mealId ? updatedMeal : m));
+      setStored(STORAGE_KEYS.MEALS, updatedMeals);
+    }
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('plate_pal_meals_updated', { detail: { mealId } }));
@@ -542,25 +628,31 @@ export const DataLayer = {
       ...updates,
     };
 
-    if (this.isLive()) {
-      const supabase = createClient();
-      if (supabase) {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          await supabase
-            .from('profiles')
-            .update({
-              display_name: updated.display_name,
-              avatar_url: updated.avatar_url,
-              streak_count: updated.streak_count,
-              level: updated.level,
-            })
-            .eq('id', user.id);
-        }
+    const cloud = await getCloudSession();
+    if (cloud) {
+      const { error } = await cloud.supabase
+        .from('profiles')
+        .update({
+          display_name: updated.display_name,
+          avatar_url: updated.avatar_url,
+          avatar_mascot: updated.avatar_mascot,
+          streak_count: updated.streak_count,
+          best_streak: updated.best_streak,
+          streak_freezes: updated.streak_freezes,
+          xp: updated.xp,
+          level: updated.level,
+          level_name: updated.level_name,
+          league: updated.league,
+          badges: updated.badges,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', cloud.user.id);
+      if (error) {
+        console.error('Could not save profile to your account:', error.message);
       }
+    } else {
+      setStored(STORAGE_KEYS.PROFILE, updated);
     }
-
-    setStored(STORAGE_KEYS.PROFILE, updated);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('plate_pal_profile_update', { detail: updated }));
     }
@@ -603,11 +695,14 @@ export const DataLayer = {
   },
 
   async logout(): Promise<void> {
-    if (this.isLive()) {
-      const supabase = createClient();
-      if (supabase) {
-        await supabase.auth.signOut();
-      }
+    const cloud = await getCloudSession();
+    if (cloud) {
+      await cloud.supabase.auth.signOut();
+      // Wipe anything a signed-in user may have left on this device (including data
+      // saved by older versions of the app), so the next person can't see it.
+      removeStored(STORAGE_KEYS.MEALS);
+      removeStored(STORAGE_KEYS.GOALS);
+      removeStored(STORAGE_KEYS.TARGETS);
     }
     setStored(STORAGE_KEYS.PROFILE, INITIAL_PROFILE);
     if (typeof window !== 'undefined') {

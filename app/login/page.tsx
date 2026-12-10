@@ -412,7 +412,7 @@ export default function LoginPage() {
       )}
 
       {/* Switch Demo Account / Local Profiles */}
-      <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
+      {/* <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <User className="w-4 h-4 text-emerald-600" />
@@ -457,7 +457,7 @@ export default function LoginPage() {
           })}
         </div>
 
-        {/* Custom guest name form */}
+      // Custom guest name form
         <form onSubmit={handleCreateGuest} className="mt-4 pt-3 border-t border-stone-100 flex gap-2">
           <input
             type="text"
@@ -473,7 +473,7 @@ export default function LoginPage() {
             {t.common.confirm}
           </button>
         </form>
-      </Card>
+      </Card> */}
 
       {/* Cloud Supabase Authentication Section */}
       <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">

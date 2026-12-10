@@ -2,6 +2,7 @@
 
 import { ApiError, GoogleGenAI, Type, Schema } from '@google/genai';
 import { extractNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
+import { createClient, isSupabaseConfigured } from '@/lib/supabase/server';
 
 export interface PlateZone {
   id: string;
@@ -195,6 +196,15 @@ export async function analyzeMeal(
   imageSource: string | File,
   language: 'en' | 'th' = 'en'
 ): Promise<MealAnalysisResult> {
+  // Only signed-in users may use the Gemini key. In local demo mode (no Supabase) scanning stays open.
+  if (isSupabaseConfigured()) {
+    const supabase = await createClient();
+    const user = supabase ? (await supabase.auth.getUser()).data.user : null;
+    if (!user) {
+      throw new Error('Please log in to scan meals.');
+    }
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (!apiKey) {

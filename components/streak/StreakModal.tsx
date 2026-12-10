@@ -34,9 +34,9 @@ export function StreakModal({
   onProfileUpdate,
 }: StreakModalProps) {
   const { t, language } = useTranslation();
-  const currentStreak = streakInfo?.currentStreak ?? profile?.streak_count ?? 5;
+  const currentStreak = streakInfo?.currentStreak ?? profile?.streak_count ?? 0;
   const isLoggedToday = streakInfo?.isLoggedToday ?? false;
-  const freezes = profile?.streak_freezes ?? 1;
+  const freezes = profile?.streak_freezes ?? 0;
 
   // Next Milestone calculation
   const milestones = [3, 7, 14, 30, 50, 100];
@@ -102,7 +102,7 @@ export function StreakModal({
           <div className="flex items-center justify-between text-xs font-bold text-stone-500 mb-2.5 px-1">
             <span>{language === 'th' ? 'สัปดาห์นี้' : 'This Week'}</span>
             <span className="text-[11px] text-emerald-700 font-extrabold flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5" /> {t.streakModal.bestStreak}: {streakInfo?.bestStreak ?? profile?.best_streak ?? 12} {t.common.days}
+              <CheckCircle2 className="w-3.5 h-3.5" /> {t.streakModal.bestStreak}: {streakInfo?.bestStreak ?? profile?.best_streak ?? 0} {t.common.days}
             </span>
           </div>
 
@@ -196,15 +196,15 @@ export function StreakModal({
             <span className="text-base">🏆</span>
             <div>
               <span className="font-extrabold text-amber-950">
-                {profile?.league || 'Gold'} {t.login.league}
+                {profile?.league ?? 'Bronze'} {t.login.league}
               </span>
               <span className="text-[10px] text-amber-800/80 block">
-                Lv. {profile?.level || 3} • {profile?.level_name || 'Portion Pro'}
+                Lv. {profile?.level ?? 1} • {profile?.level_name ?? 'Beginner Eater'}
               </span>
             </div>
           </div>
           <span className="font-black text-amber-900 bg-amber-200/60 px-2 py-0.5 rounded-full text-[11px]">
-            ⚡ {profile?.xp || 480} XP
+            ⚡ {profile?.xp ?? 0} XP
           </span>
         </div>
 

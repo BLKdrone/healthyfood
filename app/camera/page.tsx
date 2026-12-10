@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, Suspense } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card } from '@/components/ui/Card';
 import { Mascot } from '@/components/mascot/Mascot';
@@ -298,6 +299,7 @@ function CameraContent() {
   const [customFoodInputs, setCustomFoodInputs] = useState<Record<string, string>>({});
   const [isOtherActive, setIsOtherActive] = useState<Record<string, boolean>>({});
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [needsLogin, setNeedsLogin] = useState(false);
   const [analysisImageAspectRatio, setAnalysisImageAspectRatio] = useState<number | null>(null);
   const [isLogged, setIsLogged] = useState<boolean>(false);
 
@@ -879,7 +881,20 @@ function CameraContent() {
     setIsAnalyzing(true);
     setAnalysisResult(null);
     setAnalysisError(null);
+    setNeedsLogin(false);
     setAnalysisImageAspectRatio(null);
+    // The server only allows signed-in users to scan. Check here first, because in
+    // production Next.js hides server error messages, so the user would only see a generic failure.
+    if (!(await DataLayer.canScanMeals())) {
+      setNeedsLogin(true);
+      setAnalysisError(
+        language === 'th'
+          ? 'กรุณาเข้าสู่ระบบเพื่อสแกนอาหาร'
+          : 'Please log in to scan meals.'
+      );
+      setIsAnalyzing(false);
+      return;
+    }
     try {
       let imagePayload = selectedImage;
 
@@ -1314,13 +1329,22 @@ function CameraContent() {
                       {analysisError}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleAnalyze}
-                    className="flex w-full items-center justify-center gap-2 rounded-full bg-emerald-500 py-2 text-xs font-bold text-white hover:bg-emerald-600"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" /> {t.camera.tryAgain}
-                  </button>
+                  {needsLogin ? (
+                    <Link
+                      href="/login"
+                      className="flex w-full items-center justify-center gap-2 rounded-full bg-emerald-500 py-2 text-xs font-bold text-white hover:bg-emerald-600"
+                    >
+                      {language === 'th' ? 'ไปหน้าเข้าสู่ระบบ' : 'Go to login'}
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleAnalyze}
+                      className="flex w-full items-center justify-center gap-2 rounded-full bg-emerald-500 py-2 text-xs font-bold text-white hover:bg-emerald-600"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> {t.camera.tryAgain}
+                    </button>
+                  )}
                 </div>
               ) : analysisResult ? (
                 <div className="space-y-3">
