@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ChevronRight, Clock, PauseCircle, Stethoscope } from 'lucide-react';
+import { ChevronRight, Clock, MessageCircle, PauseCircle, Stethoscope } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Mascot } from '@/components/mascot/Mascot';
 import { DataLayer, type PatientSummary } from '@/lib/data-layer';
@@ -18,6 +18,8 @@ export default function DoctorPatientsPage() {
   const [patients, setPatients] = useState<PatientSummary[] | null>(null);
   // 7-day overview per patient (loaded after the list, one request per patient)
   const [weekly, setWeekly] = useState<Record<string, MealSummary>>({});
+  // Unread chat messages per patient
+  const [unread, setUnread] = useState<Record<string, number>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -25,9 +27,13 @@ export default function DoctorPatientsPage() {
       const profile = await DataLayer.getProfile();
       if (cancelled) return;
       setMe(profile);
-      const list = profile.role === 'doctor' ? await DataLayer.getMyPatients() : [];
+      const [list, unreadByPatient] =
+        profile.role === 'doctor'
+          ? await Promise.all([DataLayer.getMyPatients(), DataLayer.getUnreadChatByPatient()])
+          : [[], {}];
       if (cancelled) return;
       setPatients(list);
+      setUnread(unreadByPatient);
 
       const visible = list.filter((p) => p.profile);
       const allMeals = await Promise.all(visible.map((p) => DataLayer.getPatientMeals(p.id)));
@@ -134,7 +140,15 @@ export default function DoctorPatientsPage() {
                   </div>
 
                   <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-base font-black text-stone-900 truncate">{profile.display_name}</p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <p className="text-base font-black text-stone-900 truncate">{profile.display_name}</p>
+                      {(unread[patient.id] ?? 0) > 0 && (
+                        <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-black text-white bg-rose-500 px-2 py-0.5 rounded-full">
+                          <MessageCircle className="w-3 h-3" />
+                          {t.chat.unread.replace('{count}', String(unread[patient.id]))}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-stone-500 flex items-center gap-1">
                       <Clock className="w-3 h-3" />
                       {patient.lastMealAt

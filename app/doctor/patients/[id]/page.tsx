@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { ArrowLeft, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import { useParams, useSearchParams } from 'next/navigation';
+import { ArrowLeft, ChevronLeft, ChevronRight, Clock, MessageCircle } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { Mascot } from '@/components/mascot/Mascot';
 import { PortionCard } from '@/components/ui/PortionCard';
@@ -23,8 +23,34 @@ import {
 } from '@/lib/nutrition/nutrients';
 
 /** Read-only view of one linked patient's day: nutrient bars against their limits, and their meals. */
+type PatientView = 'day' | 'limits' | SummaryPeriod;
+
+/** Reads ?view=30|7|day|limits (used by the chat's ⋮ menu); defaults to 30 days. */
+function parseView(value: string | null): PatientView {
+  if (value === 'day' || value === 'limits') return value;
+  if (value === '7') return 7;
+  return 30;
+}
+
+// useSearchParams needs a Suspense boundary (see Next.js docs: use-search-params)
 export default function PatientDayPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-3">
+          <div className="h-8 w-40 rounded-xl bg-stone-200 animate-pulse" />
+          <div className="h-48 rounded-3xl bg-stone-100 animate-pulse" />
+        </div>
+      }
+    >
+      <PatientDayContent />
+    </Suspense>
+  );
+}
+
+function PatientDayContent() {
   const { id } = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
   const { t, language } = useTranslation();
   // undefined = loading, null = no access
   const [patient, setPatient] = useState<Profile | null | undefined>(undefined);
@@ -32,10 +58,11 @@ export default function PatientDayPage() {
   const [limits, setLimits] = useState<Record<string, NutrientLimit>>({});
   const [date, setDate] = useState<Date>(() => new Date());
   // One switch for everything: 30 days / 7 days (summary), a single day, or editing limits
-  const [view, setView] = useState<'day' | 'limits' | SummaryPeriod>(30);
+  const [view, setView] = useState<PatientView>(() => parseView(searchParams.get('view')));
   // Bumped after a save so the limits editor starts again from the saved values
   const [limitsVersion, setLimitsVersion] = useState(0);
   const [limitsJustSaved, setLimitsJustSaved] = useState(false);
+  const [unreadChat, setUnreadChat] = useState(0);
 
   const reloadLimits = async () => {
     if (!patient) return;
@@ -53,14 +80,16 @@ export default function PatientDayPage() {
         setPatient(null);
         return;
       }
-      const [patientMeals, patientLimits] = await Promise.all([
+      const [patientMeals, patientLimits, unreadByPatient] = await Promise.all([
         DataLayer.getPatientMeals(id),
         DataLayer.getPatientLimits(profile),
+        DataLayer.getUnreadChatByPatient(),
       ]);
       if (cancelled) return;
       setPatient(profile);
       setMeals(patientMeals);
       setLimits(patientLimits);
+      setUnreadChat(unreadByPatient[id] ?? 0);
     })();
     return () => {
       cancelled = true;
@@ -126,7 +155,20 @@ export default function PatientDayPage() {
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 border-2 border-emerald-200 flex items-center justify-center p-1">
             <Mascot expression={patient.avatar_mascot || 'happy'} size="sm" />
           </div>
-          <h1 className="text-2xl font-black text-stone-900">{patient.display_name}</h1>
+          <h1 className="text-2xl font-black text-stone-900 min-w-0 truncate">{patient.display_name}</h1>
+          {/* Chat with this patient (red number = unread messages) */}
+          <Link
+            href={`/doctor/patients/${patient.id}/chat`}
+            className="relative shrink-0 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-2 border-emerald-200 px-3 py-1.5 rounded-full"
+          >
+            <MessageCircle className="w-4 h-4" /> {t.chat.chatButton}
+            {unreadChat > 0 && (
+              <span className="min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center">
+                <span className="sr-only">{t.chat.unread.replace('{count}', String(unreadChat))}</span>
+                <span aria-hidden="true">{unreadChat > 99 ? '99+' : unreadChat}</span>
+              </span>
+            )}
+          </Link>
         </div>
 
         {/* One switch: 30 days / 7 days / Day / Limits */}

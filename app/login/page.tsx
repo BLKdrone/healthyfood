@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Card } from '@/components/ui/Card';
 import { Mascot, type MascotExpression } from '@/components/mascot/Mascot';
@@ -32,6 +33,7 @@ import {
   Star,
   Zap,
   Activity,
+  MessageCircle,
 } from 'lucide-react';
 
 const MASCOT_AVATARS: { id: MascotExpression; label: string; emoji: string }[] = [
@@ -841,7 +843,8 @@ function DoctorLinkCard({ profile }: { profile: Profile }) {
   const showForm = isSignedIn && isSubscription && (!myDoctor || isChanging);
 
   return (
-    <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
+    // id="my-doctor": the chat's ⋮ menu links here (/login#my-doctor)
+    <Card id="my-doctor" variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm scroll-mt-6">
       <div className="flex items-center gap-2 mb-1">
         <User className="w-4 h-4 text-sky-600" />
         <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">{t.doctor.myDoctorTitle}</h3>
@@ -882,7 +885,15 @@ function DoctorLinkCard({ profile }: { profile: Profile }) {
                   </button>
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isSubscription && (
+                    <Link
+                      href="/chat"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-xl"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" /> {t.chat.withDoctor}
+                    </Link>
+                  )}
                   {isSubscription && (
                     <button
                       type="button"

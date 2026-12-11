@@ -33,6 +33,7 @@ import {
   Bell,
   Clock,
   BarChart3,
+  MessageCircle,
 } from 'lucide-react';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -66,6 +67,22 @@ function HomePageContent() {
   const router = useRouter();
 
   const [profile, setProfile] = useState<Profile | null>(null);
+
+  // Patients: unread messages from their doctor (shown as a banner)
+  const [chatBanner, setChatBanner] = useState<{ count: number; name: string } | null>(null);
+  useEffect(() => {
+    if (!profile || profile.role === 'doctor') return;
+    let cancelled = false;
+    (async () => {
+      const chat = await DataLayer.getMyChat();
+      if (!chat) return;
+      const count = await DataLayer.getUnreadChatCount();
+      if (!cancelled) setChatBanner({ count, name: chat.doctorName });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profile]);
 
   // Doctors land on their patient list. A plain visit to "/" sends them to
   // /doctor; links that carry params (e.g. "/?me=1", or the camera's
@@ -310,6 +327,27 @@ function HomePageContent() {
           />
         </div>
       </section>
+
+      {/* New chat message from the patient's doctor */}
+      {chatBanner && chatBanner.count > 0 && (
+        <Link
+          href="/chat"
+          className="flex items-center gap-3 p-3.5 rounded-3xl bg-sky-50 border-2 border-sky-200 hover:bg-sky-100 transition-colors"
+        >
+          <div className="relative w-10 h-10 rounded-2xl bg-sky-500 text-white flex items-center justify-center shrink-0">
+            <MessageCircle className="w-5 h-5" />
+            <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center border-2 border-white">
+              {chatBanner.count > 99 ? '99+' : chatBanner.count}
+            </span>
+          </div>
+          <p className="flex-1 min-w-0 text-sm font-black text-sky-950">
+            {(chatBanner.count === 1 ? t.chat.bannerOne : t.chat.bannerMany)
+              .replace('{count}', String(chatBanner.count))
+              .replace('{name}', chatBanner.name || t.chat.yourDoctor)}
+          </p>
+          <ChevronRight className="w-4 h-4 text-sky-700 shrink-0" />
+        </Link>
+      )}
 
       {/* 30-Minute Intake Reminder Banner */}
       {activeReminderMeal && (

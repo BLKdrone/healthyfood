@@ -120,6 +120,24 @@ export interface LinkedDoctor {
   linkedAt: string;
 }
 
+/** One message in a doctor <-> patient chat (table public.chat_messages). */
+export interface ChatMessage {
+  id: string;
+  patient_id: string;
+  doctor_id: string;
+  sender_id: string;
+  body: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+/** Who the signed-in patient chats with. */
+export interface MyChat {
+  myId: string;
+  doctorId: string;
+  doctorName: string;
+}
+
 export type LinkDoctorError =
   | 'not_signed_in'
   | 'subscription_required'

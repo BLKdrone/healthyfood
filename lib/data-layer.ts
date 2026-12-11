@@ -17,6 +17,8 @@ import {
   type FoodComponent,
   type LinkedDoctor,
   type LinkDoctorError,
+  type ChatMessage,
+  type MyChat,
 } from './mock-data';
 import { scheduleIntakeReminder, cancelIntakeReminder } from './notifications';
 import {
@@ -411,6 +413,171 @@ export const DataLayer = {
   /** True when a user is signed in to a cloud account (doctor linking needs one). */
   async isSignedIn(): Promise<boolean> {
     return (await getCloudSession()) !== null;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Doctor <-> patient chat. The database decides who may read or send; see
+  // supabase/migrations/2026-12-17-doctor-patient-chat.sql.
+  // ---------------------------------------------------------------------------
+
+  /** The signed-in user's id, or null for guests. */
+  async getMyUserId(): Promise<string | null> {
+    const cloud = await getCloudSession();
+    return cloud?.user.id ?? null;
+  },
+
+  /** For a patient: who they chat with (their current doctor), or null if not linked. */
+  async getMyChat(): Promise<MyChat | null> {
+    const cloud = await getCloudSession();
+    if (!cloud) return null;
+    const [{ data: link }, doctor] = await Promise.all([
+      cloud.supabase.from('doctor_patients').select('doctor_id').eq('patient_id', cloud.user.id).maybeSingle(),
+      this.getMyDoctor(),
+    ]);
+    if (!link?.doctor_id) return null;
+    return { myId: cloud.user.id, doctorId: link.doctor_id as string, doctorName: doctor?.name ?? '' };
+  },
+
+  /** The latest messages (up to 500) between this patient and this doctor, oldest first. */
+  async getChatMessages(patientId: string, doctorId: string): Promise<ChatMessage[]> {
+    const cloud = await getCloudSession();
+    if (!cloud) return [];
+    const { data, error } = await cloud.supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('patient_id', patientId)
+      .eq('doctor_id', doctorId)
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error) {
+      console.error('Could not load messages:', error.message);
+      return [];
+    }
+    return ((data ?? []) as ChatMessage[]).reverse();
+  },
+
+  /** Sends a message in a patient's chat (a patient passes their own id). */
+  async sendChatMessage(patientId: string, body: string): Promise<ChatMessage | null> {
+    const cloud = await getCloudSession();
+    if (!cloud) return null;
+    const { data, error } = await cloud.supabase.rpc('send_chat_message', { p_patient: patientId, p_body: body });
+    if (error) {
+      console.error('Could not send message:', error.message);
+      return null;
+    }
+    return (Array.isArray(data) ? data[0] : data) as ChatMessage;
+  },
+
+  /** Marks the other side's messages in this chat as read, and tells the badges to refresh. */
+  async markChatRead(patientId: string): Promise<void> {
+    const cloud = await getCloudSession();
+    if (!cloud) return;
+    const { data, error } = await cloud.supabase.rpc('mark_chat_read', { p_patient: patientId });
+    if (error) {
+      console.error('Could not mark messages as read:', error.message);
+      return;
+    }
+    if (typeof data === 'number' && data > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('plate_pal_chat_read'));
+    }
+  },
+
+  /** The pinned note at the top of this chat ('' when nothing is pinned). */
+  async getChatPin(patientId: string, doctorId: string): Promise<string> {
+    const cloud = await getCloudSession();
+    if (!cloud) return '';
+    const { data, error } = await cloud.supabase
+      .from('chat_pins')
+      .select('note')
+      .eq('patient_id', patientId)
+      .eq('doctor_id', doctorId)
+      .maybeSingle();
+    if (error) {
+      console.error('Could not load pinned note:', error.message);
+      return '';
+    }
+    return (data?.note as string | undefined) ?? '';
+  },
+
+  /** Doctor only: sets the pinned note ('' removes it). True when saved. */
+  async setChatPin(patientId: string, note: string): Promise<boolean> {
+    const cloud = await getCloudSession();
+    if (!cloud) return false;
+    const { error } = await cloud.supabase.rpc('set_chat_pin', { p_patient: patientId, p_note: note });
+    if (error) {
+      console.error('Could not save pinned note:', error.message);
+      return false;
+    }
+    return true;
+  },
+
+  /**
+   * Live updates for one chat: `onMessage` for every new or changed message (e.g. when
+   * it is read), `onPin` when the pinned note changes. Returns a function that stops listening.
+   */
+  subscribeToChat(
+    patientId: string,
+    doctorId: string,
+    handlers: { onMessage: (message: ChatMessage) => void; onPin?: (note: string) => void }
+  ): () => void {
+    if (!isSupabaseConfigured()) return () => { };
+    const supabase = createClient();
+    if (!supabase) return () => { };
+    const channel = supabase
+      .channel(`chat-${patientId}-${doctorId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_messages', filter: `patient_id=eq.${patientId}` },
+        (payload) => {
+          const row = payload.new as ChatMessage | undefined;
+          if (row?.id && row.doctor_id === doctorId) handlers.onMessage(row);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_pins', filter: `patient_id=eq.${patientId}` },
+        (payload) => {
+          const row = payload.new as { doctor_id?: string; note?: string } | undefined;
+          if (row?.doctor_id === doctorId) handlers.onPin?.(row.note ?? '');
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  },
+
+  /** For a patient: how many messages from their current doctor are unread. */
+  async getUnreadChatCount(): Promise<number> {
+    const chat = await this.getMyChat();
+    if (!chat) return 0;
+    const cloud = await getCloudSession();
+    if (!cloud) return 0;
+    const { count, error } = await cloud.supabase
+      .from('chat_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('patient_id', chat.myId)
+      .eq('doctor_id', chat.doctorId)
+      .neq('sender_id', chat.myId)
+      .is('read_at', null);
+    if (error) return 0;
+    return count ?? 0;
+  },
+
+  /** For a doctor: unread messages per patient id. */
+  async getUnreadChatByPatient(): Promise<Record<string, number>> {
+    const cloud = await getCloudSession();
+    if (!cloud) return {};
+    const { data, error } = await cloud.supabase
+      .from('chat_messages')
+      .select('patient_id')
+      .eq('doctor_id', cloud.user.id)
+      .neq('sender_id', cloud.user.id)
+      .is('read_at', null);
+    if (error) return {};
+    const counts: Record<string, number> = {};
+    for (const row of data ?? []) counts[row.patient_id] = (counts[row.patient_id] ?? 0) + 1;
+    return counts;
   },
 
   /** The doctor this patient is linked to, or null. */

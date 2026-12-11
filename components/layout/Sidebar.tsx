@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { Mascot } from '../mascot/Mascot';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
 import type { Profile } from '@/lib/mock-data';
-import { Home, Pill, Camera, Utensils, User, Flame, Award, Sparkles, Zap, Stethoscope } from 'lucide-react';
+import { Home, Pill, Camera, Utensils, User, Flame, Award, Sparkles, Zap, Stethoscope, MessageCircle, type LucideIcon } from 'lucide-react';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 export function Sidebar() {
@@ -14,6 +14,9 @@ export function Sidebar() {
   const { t } = useTranslation();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [streakInfo, setStreakInfo] = useState<StreakInfo | null>(null);
+  // Patients linked to a doctor get a Chat link; the number is unread messages
+  const [hasDoctorChat, setHasDoctorChat] = useState(false);
+  const [unreadChat, setUnreadChat] = useState(0);
 
   useEffect(() => {
     async function load() {
@@ -22,19 +25,34 @@ export function Sidebar() {
       const s = DataLayer.calculateStreak(m, p);
       setProfile(p);
       setStreakInfo(s);
+      await loadChat(p);
+    }
+    async function loadChat(p: Profile | null) {
+      if (!p || p.role === 'doctor') {
+        setHasDoctorChat(false);
+        return;
+      }
+      const chat = await DataLayer.getMyChat();
+      setHasDoctorChat(chat !== null);
+      setUnreadChat(chat ? await DataLayer.getUnreadChatCount() : 0);
     }
     load();
 
     const handleProfileUpdate = () => {
       load();
     };
+    const handleChatRead = () => {
+      DataLayer.getUnreadChatCount().then(setUnreadChat);
+    };
     window.addEventListener('plate_pal_profile_update', handleProfileUpdate);
+    window.addEventListener('plate_pal_chat_read', handleChatRead);
     return () => {
       window.removeEventListener('plate_pal_profile_update', handleProfileUpdate);
+      window.removeEventListener('plate_pal_chat_read', handleChatRead);
     };
   }, [pathname]);
 
-  const navLinks = [
+  const navLinks: { label: string; href: string; icon: LucideIcon; badge?: string; badgeAlert?: boolean }[] = [
     // Doctors start on their patient list; their own meals stay reachable via "/?me=1"
     profile?.role === 'doctor'
       ? { label: t.doctorPortal.navPatients, href: '/doctor', icon: Stethoscope, badge: undefined }
@@ -42,6 +60,17 @@ export function Sidebar() {
     { label: t.nav.rx, href: '/prescription', icon: Pill, badge: t.nav.goals },
     { label: t.nav.camera, href: '/camera', icon: Camera, badge: t.nav.scan },
     { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, badge: t.nav.smart },
+    ...(hasDoctorChat
+      ? [
+        {
+          label: t.chat.navChat,
+          href: '/chat',
+          icon: MessageCircle,
+          badge: unreadChat > 0 ? t.chat.unread.replace('{count}', String(unreadChat)) : undefined,
+          badgeAlert: true,
+        },
+      ]
+      : []),
     { label: t.nav.profile, href: '/login', icon: User },
   ];
 
@@ -96,7 +125,9 @@ export function Sidebar() {
                 {link.badge && (
                   <span
                     className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                      isActive
+                      link.badgeAlert
+                        ? 'bg-rose-500 text-white border-rose-600'
+                        : isActive
                         ? 'bg-emerald-200 text-emerald-900 border-emerald-300'
                         : 'bg-stone-100 text-stone-500 border-stone-200'
                     }`}
