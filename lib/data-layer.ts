@@ -156,6 +156,37 @@ function rowToMeal(m: any): Meal {
   };
 }
 
+/** Profile columns the app may save (plan / role / doctor_code are admin-only). */
+const USER_EDITABLE_PROFILE_FIELDS = [
+  'display_name',
+  'avatar_url',
+  'avatar_mascot',
+  'streak_count',
+  'best_streak',
+  'streak_freezes',
+  'xp',
+  'level',
+  'level_name',
+  'league',
+  'badges',
+  'tracked_nutrients',
+] as const satisfies readonly (keyof Profile)[];
+
+const LEVEL_NAMES = [
+  'Beginner Eater',
+  'Healthy Explorer',
+  'Portion Pro',
+  'Plate Master',
+  'Nutrition Wizard',
+  'Diamond Champion',
+];
+
+/** Level and level name earned from XP (250 XP per level). */
+export function levelFromXp(xp: number): { level: number; level_name: string } {
+  const level = Math.floor(Math.max(0, xp) / 250) + 1;
+  return { level, level_name: LEVEL_NAMES[Math.min(level - 1, LEVEL_NAMES.length - 1)] };
+}
+
 /** Converts a row of the Supabase `profiles` table into a Profile (defaults are for a brand-new account). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function rowToProfile(data: any, fallbackEmail?: string): Profile {
@@ -169,8 +200,8 @@ function rowToProfile(data: any, fallbackEmail?: string): Profile {
     best_streak: data.best_streak ?? 0,
     streak_freezes: data.streak_freezes ?? 0,
     xp: data.xp ?? 0,
-    level: data.level ?? 1,
-    level_name: data.level_name ?? 'Beginner Eater',
+    // Always from XP, so an old saved level (e.g. demo values) can't disagree with it
+    ...levelFromXp(data.xp ?? 0),
     league: data.league ?? 'Bronze',
     joined_date: data.created_at
       ? new Date(data.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
@@ -237,6 +268,9 @@ export const DataLayer = {
       if (data) {
         return rowToProfile(data, user.email);
       }
+      // Signed in but the profile could not be read: show a blank new-account profile,
+      // never the demo profile (its numbers must not end up in a real account).
+      return rowToProfile({ id: user.id }, user.email);
     }
     const stored = getStored<Profile>(STORAGE_KEYS.PROFILE, INITIAL_PROFILE);
     return {
@@ -780,17 +814,7 @@ export const DataLayer = {
       const streakInfo = this.calculateStreak(updatedMeals, currentProfile);
       const xpBonus = newMeal.portion_score >= 9.0 ? 70 : 50;
       const newXp = (currentProfile.xp || 0) + xpBonus;
-      const newLevel = Math.max(currentProfile.level || 1, Math.floor(newXp / 250) + 1);
-
-      const levelNames = [
-        'Beginner Eater',
-        'Healthy Explorer',
-        'Portion Pro',
-        'Plate Master',
-        'Nutrition Wizard',
-        'Diamond Champion',
-      ];
-      const newLevelName = levelNames[Math.min(newLevel - 1, levelNames.length - 1)];
+      const { level: newLevel, level_name: newLevelName } = levelFromXp(newXp);
 
       const leagueTiers: Profile['league'][] = ['Bronze', 'Silver', 'Gold', 'Emerald', 'Diamond'];
       const leagueIndex = Math.min(Math.floor(newXp / 300), leagueTiers.length - 1);
@@ -1043,8 +1067,9 @@ export const DataLayer = {
       }
     }
 
-    const currentStreak = Math.max(streak, profile?.streak_count ?? 1);
-    const bestStreak = Math.max(currentStreak, profile?.best_streak ?? 12);
+    // The streak comes only from real meals, so it goes back to 0 when broken.
+    const currentStreak = streak;
+    const bestStreak = Math.max(currentStreak, profile?.best_streak ?? 0);
 
     const dayOfWeek = now.getDay();
     const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
@@ -1062,7 +1087,7 @@ export const DataLayer = {
         dayName: dayNames[i],
         dayLabel: dayLabels[i],
         dateKey: k,
-        isLogged: datesSet.has(k) || (i < 5 && k <= todayKey),
+        isLogged: datesSet.has(k),
         isToday: k === todayKey,
       };
     });
@@ -1085,24 +1110,13 @@ export const DataLayer = {
 
     const cloud = await getCloudSession();
     if (cloud) {
-      const { error } = await cloud.supabase
-        .from('profiles')
-        .update({
-          display_name: updated.display_name,
-          avatar_url: updated.avatar_url,
-          avatar_mascot: updated.avatar_mascot,
-          streak_count: updated.streak_count,
-          best_streak: updated.best_streak,
-          streak_freezes: updated.streak_freezes,
-          xp: updated.xp,
-          level: updated.level,
-          level_name: updated.level_name,
-          league: updated.league,
-          badges: updated.badges,
-          ...(updated.tracked_nutrients ? { tracked_nutrients: updated.tracked_nutrients } : {}),
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', cloud.user.id);
+      // Only the fields being changed are written, so a stale or blank copy of the
+      // profile can never overwrite the account's real numbers.
+      const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      for (const key of USER_EDITABLE_PROFILE_FIELDS) {
+        if (updates[key] !== undefined) row[key] = updates[key];
+      }
+      const { error } = await cloud.supabase.from('profiles').update(row).eq('id', cloud.user.id);
       if (error) {
         console.error('Could not save profile to your account:', error.message);
       }

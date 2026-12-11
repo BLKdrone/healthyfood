@@ -224,6 +224,8 @@ export const enDictionary: TranslationDictionary = {
     freezeStreak: 'Streak Freeze',
     streakFreezesAvailable: 'Freezes Available',
     useFreeze: 'Equip Freeze Shield',
+    streakActive: '🔥 Logged today',
+    streakPending: '⏳ Not logged yet today',
     freezeActive: 'Shield Active ❄️',
     displayName: 'Display Name',
     editName: 'Edit Name',

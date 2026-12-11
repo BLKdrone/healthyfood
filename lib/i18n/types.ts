@@ -235,6 +235,8 @@ export interface TranslationDictionary {
     freezeStreak: string;
     streakFreezesAvailable: string;
     useFreeze: string;
+    streakActive: string;
+    streakPending: string;
     freezeActive: string;
     displayName: string;
     editName: string;

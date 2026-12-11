@@ -308,20 +308,21 @@ export default function LoginPage() {
                 setIsStreakModalOpen(true);
                 fireConfetti({ particleCount: 20 });
               }}
-              className="p-3 rounded-2xl bg-orange-50/80 border-2 border-orange-200 text-left hover:bg-orange-100/70 transition-all cursor-pointer group"
+              // flex-col + justify-start: top-aligned like the other cards (buttons center their content by default)
+              className="p-3 rounded-2xl bg-orange-50/80 border-2 border-orange-200 text-left hover:bg-orange-100/70 transition-all cursor-pointer group flex flex-col justify-start"
             >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-bold uppercase text-orange-600 flex items-center gap-1">
-                  <Flame className="w-3.5 h-3.5 fill-orange-400 text-orange-600 group-hover:scale-110 transition-transform" />
-                  {t.login.streak}
-                </span>
-                <span className="text-[10px] font-bold text-orange-700 bg-orange-200/60 px-1.5 py-0.2 rounded-full">
-                  {streakInfo?.isLoggedToday ? 'Active 🔥' : 'Pending ⏳'}
-                </span>
-              </div>
+              <span className="text-[11px] font-bold uppercase text-orange-600 flex items-center gap-1 mb-1">
+                <Flame className="w-3.5 h-3.5 fill-orange-400 text-orange-600 group-hover:scale-110 transition-transform" />
+                {t.login.streak}
+              </span>
               <div className="text-xl font-black text-orange-950">
                 {streakInfo?.currentStreak ?? profile.streak_count} <span className="text-xs font-bold text-orange-700">{t.common.days}</span>
               </div>
+              {streakInfo && (
+                <span className="mt-1 text-[11px] font-bold text-orange-700">
+                  {streakInfo.isLoggedToday ? t.login.streakActive : t.login.streakPending}
+                </span>
+              )}
             </button>
 
             {/* XP & Level Card */}

@@ -224,6 +224,8 @@ export const thDictionary: TranslationDictionary = {
     freezeStreak: 'เกราะแช่แข็งสตรีค',
     streakFreezesAvailable: 'เกราะคงเหลือ',
     useFreeze: 'ติดตั้งเกราะป้องกัน',
+    streakActive: '🔥 บันทึกแล้ววันนี้',
+    streakPending: '⏳ วันนี้ยังไม่ได้บันทึก',
     freezeActive: 'เกราะกำลังทำงาน ❄️',
     displayName: 'ชื่อที่แสดง',
     editName: 'แก้ไขชื่อ',
