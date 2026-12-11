@@ -8,12 +8,13 @@ import { StreakModal } from '@/components/streak/StreakModal';
 import { fireConfetti } from '@/components/effects/Confetti';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
-import type { Profile, Meal } from '@/lib/mock-data';
+import type { Profile, Meal, LinkedDoctor } from '@/lib/mock-data';
 import { login, signup, logout } from './actions';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
 import { TRACKED_NUTRIENTS, normalizeTrackedKeys } from '@/lib/nutrition/nutrients';
 import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
+import { NutritionSummary } from '@/components/summary/NutritionSummary';
 import {
   Lock,
   Mail,
@@ -381,6 +382,19 @@ export default function LoginPage() {
         </Card>
       )}
 
+      {/* My summary: overall view of my own meals (last 7 / 30 days).
+          id="summary" lets the Home card link straight here (/login#summary). */}
+      <section id="summary" className="scroll-mt-6">
+        {profile && (
+          <NutritionSummary
+            meals={meals}
+            limits={limits}
+            trackedKeys={trackedKeys}
+            title={t.summary.title}
+          />
+        )}
+      </section>
+
       {/* Achievements / Badges Shelf */}
       {profile && (
         <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
@@ -464,6 +478,9 @@ export default function LoginPage() {
           </div>
         </Card>
       )}
+
+      {/* Doctors: your code to share. Patients: link to your doctor. */}
+      {profile && <DoctorLinkCard profile={profile} />}
 
       {/* My daily limits (read-only) + plan badge */}
       {profile && (
@@ -695,5 +712,272 @@ export default function LoginPage() {
         onProfileUpdate={(updated) => setProfile(updated)}
       />
     </div>
+  );
+}
+
+/**
+ * Doctor accounts see the code patients use to link to them.
+ * Patients (subscription plan) type a doctor's code, see the doctor's name and what will be shared,
+ * then confirm. They can disconnect at any time.
+ */
+function DoctorLinkCard({ profile }: { profile: Profile }) {
+  const { t } = useTranslation();
+  const [isSignedIn, setIsSignedIn] = useState<boolean | null>(null);
+  const [myDoctor, setMyDoctor] = useState<LinkedDoctor | null>(null);
+  const [code, setCode] = useState('');
+  const [preview, setPreview] = useState<string | null>(null);
+  const [isChanging, setIsChanging] = useState(false);
+  const [isConfirmingDisconnect, setIsConfirmingDisconnect] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([DataLayer.isSignedIn(), DataLayer.getMyDoctor()]).then(([signedIn, doctor]) => {
+      if (cancelled) return;
+      setIsSignedIn(signedIn);
+      setMyDoctor(doctor);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.id]);
+
+  const resetForm = () => {
+    setCode('');
+    setPreview(null);
+    setIsChanging(false);
+  };
+
+  const handleFind = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!code.trim()) return;
+    setIsBusy(true);
+    setMessage(null);
+    const name = await DataLayer.previewDoctor(code);
+    setIsBusy(false);
+    if (name) {
+      setPreview(name);
+    } else {
+      setMessage({ text: t.doctor.notFound, isError: true });
+    }
+  };
+
+  const handleConfirm = async () => {
+    setIsBusy(true);
+    setMessage(null);
+    const result = await DataLayer.linkDoctor(code);
+    if ('error' in result) {
+      const errorText: Record<string, string> = {
+        not_signed_in: t.doctor.signInRequired,
+        subscription_required: t.doctor.subscriptionRequired,
+        doctor_not_found: t.doctor.notFound,
+        cannot_link_self: t.doctor.cannotLinkSelf,
+        unknown: t.doctor.errorGeneric,
+      };
+      setMessage({ text: errorText[result.error], isError: true });
+    } else {
+      setMyDoctor(await DataLayer.getMyDoctor());
+      resetForm();
+      setMessage({ text: `${t.doctor.linkedSuccess} ${result.doctorName}`, isError: false });
+      fireConfetti({ particleCount: 25 });
+    }
+    setIsBusy(false);
+  };
+
+  const handleDisconnect = async () => {
+    setIsBusy(true);
+    const ok = await DataLayer.unlinkDoctor();
+    setIsBusy(false);
+    setIsConfirmingDisconnect(false);
+    if (ok) {
+      setMyDoctor(null);
+      setMessage({ text: t.doctor.disconnected, isError: false });
+    } else {
+      setMessage({ text: t.doctor.errorGeneric, isError: true });
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!profile.doctor_code) return;
+    try {
+      await navigator.clipboard.writeText(profile.doctor_code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard not available: the code is still visible to copy by hand.
+    }
+  };
+
+  // Doctors: show their code
+  if (profile.role === 'doctor') {
+    return (
+      <Card variant="white" className="p-5 border-2 border-sky-200 shadow-sm">
+        <div className="flex items-center gap-2 mb-1">
+          <ShieldCheck className="w-4 h-4 text-sky-600" />
+          <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">{t.doctor.codeTitle}</h3>
+        </div>
+        <p className="text-xs text-stone-500 mb-3">{t.doctor.codeDesc}</p>
+        <div className="flex items-center gap-3">
+          <span className="text-2xl font-black tracking-widest text-sky-900 bg-sky-50 border-2 border-sky-200 rounded-2xl px-4 py-2">
+            {profile.doctor_code ?? '—'}
+          </span>
+          {profile.doctor_code && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="text-xs font-bold text-sky-800 bg-white hover:bg-sky-50 border border-sky-200 px-3 py-1.5 rounded-xl cursor-pointer"
+            >
+              {copied ? t.doctor.copied : t.doctor.copyBtn}
+            </button>
+          )}
+        </div>
+      </Card>
+    );
+  }
+
+  const isSubscription = profile.plan === 'subscription';
+  const showForm = isSignedIn && isSubscription && (!myDoctor || isChanging);
+
+  return (
+    <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
+      <div className="flex items-center gap-2 mb-1">
+        <User className="w-4 h-4 text-sky-600" />
+        <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">{t.doctor.myDoctorTitle}</h3>
+      </div>
+
+      {isSignedIn === null ? (
+        <div className="h-10 rounded-xl bg-stone-100 animate-pulse" />
+      ) : !isSignedIn ? (
+        <p className="text-xs text-stone-500">{t.doctor.signInRequired}</p>
+      ) : (
+        <>
+          {/* Currently linked doctor */}
+          {myDoctor && !isChanging && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 bg-sky-50 border border-sky-200 rounded-2xl p-3">
+              <div>
+                <p className="text-sm font-black text-sky-950">{myDoctor.name}</p>
+                <p className="text-[11px] text-sky-800">
+                  {t.doctor.linkedSince} {new Date(myDoctor.linkedAt).toLocaleDateString()}
+                </p>
+              </div>
+              {isConfirmingDisconnect ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-rose-700">{t.doctor.disconnectConfirm}</span>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleDisconnect}
+                    className="text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 px-3 py-1.5 rounded-xl cursor-pointer disabled:opacity-50"
+                  >
+                    {t.doctor.disconnectBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmingDisconnect(false)}
+                    className="text-xs font-bold text-stone-600 bg-white border border-stone-200 px-3 py-1.5 rounded-xl cursor-pointer"
+                  >
+                    {t.doctor.cancelBtn}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  {isSubscription && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsChanging(true);
+                        setMessage(null);
+                      }}
+                      className="text-xs font-bold text-sky-800 bg-white hover:bg-sky-100 border border-sky-200 px-3 py-1.5 rounded-xl cursor-pointer"
+                    >
+                      {t.doctor.changeDoctorBtn}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsConfirmingDisconnect(true)}
+                    className="text-xs font-bold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl cursor-pointer"
+                  >
+                    {t.doctor.disconnectBtn}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Free plan: linking needs a subscription */}
+          {!isSubscription && !myDoctor && (
+            <p className="mt-1 text-xs text-stone-500">{t.doctor.subscriptionRequired}</p>
+          )}
+
+          {/* Enter code -> preview doctor -> confirm */}
+          {showForm && (
+            <div className="mt-2">
+              <p className="text-xs text-stone-500 mb-2">{t.doctor.myDoctorDesc}</p>
+              {!preview ? (
+                <form onSubmit={handleFind} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                    placeholder={t.doctor.codePlaceholder}
+                    maxLength={12}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border-2 border-stone-200 text-sm font-bold tracking-widest uppercase focus:border-sky-400 outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isBusy || !code.trim()}
+                    className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {t.doctor.findBtn}
+                  </button>
+                  {isChanging && (
+                    <button
+                      type="button"
+                      onClick={resetForm}
+                      className="px-3 py-2 rounded-xl bg-white border border-stone-200 text-stone-600 text-xs font-bold cursor-pointer"
+                    >
+                      {t.doctor.cancelBtn}
+                    </button>
+                  )}
+                </form>
+              ) : (
+                <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl p-3 space-y-2">
+                  <p className="text-sm text-amber-950">
+                    <span className="font-black">{preview}</span> {t.doctor.consent}
+                  </p>
+                  {myDoctor && <p className="text-[11px] font-bold text-amber-800">{t.doctor.replaceWarning}</p>}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={handleConfirm}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                    >
+                      {t.doctor.confirmBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreview(null)}
+                      className="px-4 py-2 rounded-xl bg-white border border-stone-200 text-stone-600 text-xs font-bold cursor-pointer"
+                    >
+                      {t.doctor.cancelBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {message && (
+        <p className={`mt-2 text-xs font-bold ${message.isError ? 'text-rose-700' : 'text-emerald-700'}`}>
+          {message.text}
+        </p>
+      )}
+    </Card>
   );
 }

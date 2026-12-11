@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { Mascot } from '../mascot/Mascot';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
 import type { Profile } from '@/lib/mock-data';
-import { Home, Pill, Camera, Utensils, User, Flame, Award, Sparkles, Zap } from 'lucide-react';
+import { Home, Pill, Camera, Utensils, User, Flame, Award, Sparkles, Zap, Stethoscope } from 'lucide-react';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 export function Sidebar() {
@@ -35,7 +35,10 @@ export function Sidebar() {
   }, [pathname]);
 
   const navLinks = [
-    { label: t.nav.home, href: '/', icon: Home, badge: t.common.today },
+    // Doctors start on their patient list; their own meals stay reachable via "/?me=1"
+    profile?.role === 'doctor'
+      ? { label: t.doctorPortal.navPatients, href: '/doctor', icon: Stethoscope, badge: undefined }
+      : { label: t.nav.home, href: '/', icon: Home, badge: t.common.today },
     { label: t.nav.rx, href: '/prescription', icon: Pill, badge: t.nav.goals },
     { label: t.nav.camera, href: '/camera', icon: Camera, badge: t.nav.scan },
     { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, badge: t.nav.smart },
@@ -69,7 +72,7 @@ export function Sidebar() {
         {/* Navigation Menu */}
         <nav className="space-y-1.5">
           {navLinks.map((link) => {
-            const isActive = pathname === link.href;
+            const isActive = pathname === link.href || (link.href === '/doctor' && pathname.startsWith('/doctor/'));
             const Icon = link.icon;
 
             return (

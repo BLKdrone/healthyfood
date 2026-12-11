@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   tracked_nutrients TEXT[] NOT NULL DEFAULT ARRAY['calories', 'protein_g', 'carbs_g', 'sodium_mg'],
   -- 'free' = general-guideline limits; 'subscription' = doctor can set limits (admin-only column)
   plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'subscription')),
+  -- 'doctor' accounts get an automatic doctor_code (admin-only columns)
+  role TEXT NOT NULL DEFAULT 'patient' CHECK (role IN ('patient', 'doctor')),
+  doctor_code TEXT UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -326,3 +329,153 @@ VALUES
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '22222222-2222-2222-2222-222222222222', 'Free Avocado Super-Side at Sprout', 'Claim a complimentary portion-approved heart-healthy side with any bowl.', 150, 'PALAVO', 'Healthy Choice'),
   ('cccccccc-cccc-cccc-cccc-cccccccccccc', '33333333-3333-3333-3333-333333333333', 'Free 20-min Nutritionist Review', 'Get personalized feedback on your Plate Pal logs from a registered dietitian.', 400, 'PALDIETITIAN', 'Doctor Rx')
 ON CONFLICT DO NOTHING;
+
+-- ==============================================================================
+-- DOCTOR ACCOUNTS & PATIENT LINKING (admin sets profiles.role = 'doctor')
+-- ==============================================================================
+
+-- Give every new doctor a short code (no easily-confused letters like O/0, I/1).
+CREATE OR REPLACE FUNCTION public.assign_doctor_code()
+RETURNS TRIGGER AS $$
+DECLARE
+  alphabet CONSTANT TEXT := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  new_code TEXT;
+BEGIN
+  IF NEW.role = 'doctor' AND NEW.doctor_code IS NULL THEN
+    LOOP
+      new_code := 'DR-';
+      FOR i IN 1..4 LOOP
+        new_code := new_code || substr(alphabet, 1 + floor(random() * length(alphabet))::int, 1);
+      END LOOP;
+      EXIT WHEN NOT EXISTS (SELECT 1 FROM public.profiles WHERE doctor_code = new_code);
+    END LOOP;
+    NEW.doctor_code := new_code;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public;
+
+DROP TRIGGER IF EXISTS on_profile_role_set ON public.profiles;
+CREATE TRIGGER on_profile_role_set
+  BEFORE INSERT OR UPDATE OF role ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.assign_doctor_code();
+
+-- 2. LINK TABLE: one row per patient (so one doctor per patient)
+CREATE TABLE IF NOT EXISTS public.doctor_patients (
+  patient_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  doctor_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (patient_id <> doctor_id)
+);
+CREATE INDEX IF NOT EXISTS doctor_patients_doctor_idx ON public.doctor_patients (doctor_id);
+
+ALTER TABLE public.doctor_patients ENABLE ROW LEVEL SECURITY;
+
+-- Both sides can see their own link. Only the patient can remove it (disconnect).
+-- There is no INSERT rule: links are only created by link_doctor() below.
+DROP POLICY IF EXISTS "Patients and doctors can view their links" ON public.doctor_patients;
+CREATE POLICY "Patients and doctors can view their links"
+  ON public.doctor_patients FOR SELECT TO authenticated
+  USING (auth.uid() = patient_id OR auth.uid() = doctor_id);
+
+DROP POLICY IF EXISTS "Patients can disconnect their doctor" ON public.doctor_patients;
+CREATE POLICY "Patients can disconnect their doctor"
+  ON public.doctor_patients FOR DELETE TO authenticated
+  USING (auth.uid() = patient_id);
+
+-- 3. HELPER: is the signed-in user the doctor of this patient (and is the patient subscribed)?
+--    Takes text so it also works with photo folder names.
+CREATE OR REPLACE FUNCTION public.is_doctor_of(patient TEXT)
+RETURNS BOOLEAN AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.doctor_patients dp
+    JOIN public.profiles p ON p.id = dp.patient_id
+    WHERE dp.doctor_id = auth.uid()
+      AND dp.patient_id::text = patient
+      AND p.plan = 'subscription'
+  );
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public;
+
+REVOKE ALL ON FUNCTION public.is_doctor_of(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_doctor_of(TEXT) TO authenticated;
+
+-- 4. PATIENT ACTIONS (secure functions, so patients never browse the doctors list)
+
+-- Look up a doctor's name from a code, to show before the patient confirms.
+CREATE OR REPLACE FUNCTION public.preview_doctor(code TEXT)
+RETURNS TEXT AS $$
+  SELECT display_name FROM public.profiles
+  WHERE role = 'doctor' AND doctor_code = upper(trim(code))
+  LIMIT 1;
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public;
+
+-- Link the signed-in patient to the doctor with this code. Returns the doctor's name.
+CREATE OR REPLACE FUNCTION public.link_doctor(code TEXT)
+RETURNS TEXT AS $$
+DECLARE
+  my_plan TEXT;
+  doc RECORD;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'not_signed_in';
+  END IF;
+
+  SELECT plan INTO my_plan FROM public.profiles WHERE id = auth.uid();
+  IF my_plan IS DISTINCT FROM 'subscription' THEN
+    RAISE EXCEPTION 'subscription_required';
+  END IF;
+
+  SELECT id, display_name INTO doc FROM public.profiles
+  WHERE role = 'doctor' AND doctor_code = upper(trim(code));
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'doctor_not_found';
+  END IF;
+  IF doc.id = auth.uid() THEN
+    RAISE EXCEPTION 'cannot_link_self';
+  END IF;
+
+  INSERT INTO public.doctor_patients (patient_id, doctor_id)
+  VALUES (auth.uid(), doc.id)
+  ON CONFLICT (patient_id) DO UPDATE SET doctor_id = EXCLUDED.doctor_id, linked_at = now();
+
+  RETURN doc.display_name;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+-- The signed-in patient's current doctor (name + since when), or no rows.
+CREATE OR REPLACE FUNCTION public.my_doctor()
+RETURNS TABLE (doctor_name TEXT, linked_at TIMESTAMPTZ) AS $$
+  SELECT p.display_name, dp.linked_at
+  FROM public.doctor_patients dp
+  JOIN public.profiles p ON p.id = dp.doctor_id
+  WHERE dp.patient_id = auth.uid();
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public;
+
+REVOKE ALL ON FUNCTION public.preview_doctor(TEXT) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.link_doctor(TEXT) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.my_doctor() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.preview_doctor(TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.link_doctor(TEXT) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.my_doctor() TO authenticated;
+
+-- 5. DOCTOR READ ACCESS to linked (subscribed) patients. Read-only.
+DROP POLICY IF EXISTS "Doctors can view linked patients" ON public.profiles;
+CREATE POLICY "Doctors can view linked patients"
+  ON public.profiles FOR SELECT TO authenticated
+  USING (public.is_doctor_of(id::text));
+
+DROP POLICY IF EXISTS "Doctors can view linked patients' meals" ON public.meals;
+CREATE POLICY "Doctors can view linked patients' meals"
+  ON public.meals FOR SELECT TO authenticated
+  USING (public.is_doctor_of(user_id::text));
+
+DROP POLICY IF EXISTS "Doctors can view linked patients' limits" ON public.nutrient_limits;
+CREATE POLICY "Doctors can view linked patients' limits"
+  ON public.nutrient_limits FOR SELECT TO authenticated
+  USING (public.is_doctor_of(user_id::text));
+
+DROP POLICY IF EXISTS "Doctors can view linked patients' meal images" ON storage.objects;
+CREATE POLICY "Doctors can view linked patients' meal images"
+  ON storage.objects FOR SELECT TO authenticated
+  USING (bucket_id = 'meal-images' AND public.is_doctor_of((storage.foldername(name))[1]));

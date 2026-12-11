@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { ProgressBar } from '@/components/ui/ProgressBar';
@@ -32,6 +32,7 @@ import {
   RefreshCw,
   Bell,
   Clock,
+  BarChart3,
 } from 'lucide-react';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -62,8 +63,18 @@ function HomePageContent() {
   const searchParams = useSearchParams();
   const dateParam = searchParams.get('date');
   const celebrateParam = searchParams.get('celebrate');
+  const router = useRouter();
 
   const [profile, setProfile] = useState<Profile | null>(null);
+
+  // Doctors land on their patient list. A plain visit to "/" sends them to
+  // /doctor; links that carry params (e.g. "/?me=1", or the camera's
+  // "/?date=...&celebrate=true") keep them on their own meal page.
+  useEffect(() => {
+    if (profile?.role === 'doctor' && !searchParams.toString()) {
+      router.replace('/doctor');
+    }
+  }, [profile, searchParams, router]);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [waterGlasses, setWaterGlasses] = useState<number>(6);
   const [selectedDate, setSelectedDate] = useState<Date>(() => {
@@ -588,6 +599,24 @@ function HomePageContent() {
               </Link>
             </div>
           </Card>
+
+          {/* My Summary Card */}
+          <Link
+            href="/login#summary"
+            className="flex items-center gap-3 p-4 sm:p-5 rounded-3xl bg-white border-2 border-stone-200 hover:border-emerald-300 hover:bg-emerald-50/40 transition-colors"
+          >
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shrink-0">
+              <BarChart3 className="w-5 h-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-black text-stone-900">{t.summary.homeCardTitle}</p>
+              <p className="text-xs text-stone-500">{t.summary.homeCardDesc}</p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 shrink-0">
+              {t.summary.homeCardBtn}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </Link>
         </div>
 
         {/* Right Column: How You've Eaten Timeline */}

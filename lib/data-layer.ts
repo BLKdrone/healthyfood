@@ -15,6 +15,8 @@ import {
   type RxSuggestion,
   type NextMealOption,
   type FoodComponent,
+  type LinkedDoctor,
+  type LinkDoctorError,
 } from './mock-data';
 import { scheduleIntakeReminder, cancelIntakeReminder } from './notifications';
 import {
@@ -151,6 +153,44 @@ function rowToMeal(m: any): Meal {
   };
 }
 
+/** Converts a row of the Supabase `profiles` table into a Profile (defaults are for a brand-new account). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function rowToProfile(data: any, fallbackEmail?: string): Profile {
+  return {
+    id: data.id,
+    email: data.email ?? fallbackEmail ?? '',
+    display_name: data.display_name ?? 'Plate Pal Friend',
+    avatar_url: data.avatar_url ?? INITIAL_PROFILE.avatar_url,
+    avatar_mascot: data.avatar_mascot ?? 'happy',
+    streak_count: data.streak_count ?? 0,
+    best_streak: data.best_streak ?? 0,
+    streak_freezes: data.streak_freezes ?? 0,
+    xp: data.xp ?? 0,
+    level: data.level ?? 1,
+    level_name: data.level_name ?? 'Beginner Eater',
+    league: data.league ?? 'Bronze',
+    joined_date: data.created_at
+      ? new Date(data.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+      : '',
+    badges: Array.isArray(data.badges) && data.badges.length > 0 ? data.badges : LOCKED_BADGES,
+    tracked_nutrients: Array.isArray(data.tracked_nutrients) ? data.tracked_nutrients : undefined,
+    plan: data.plan === 'subscription' ? 'subscription' : 'free',
+    role: data.role === 'doctor' ? 'doctor' : 'patient',
+    doctor_code: data.doctor_code ?? undefined,
+  };
+}
+
+/** A doctor's linked patient. `profile` is null while access is paused (patient not on subscription). */
+export interface PatientSummary {
+  id: string;
+  linkedAt: string;
+  profile: Profile | null;
+  limits: Record<string, NutrientLimit>;
+  /** Confirmed intake today, summed across meals */
+  todayTotals: Record<string, number>;
+  lastMealAt: string | null;
+}
+
 // Meal photos live in a private storage bucket. The meal stores a reference like
 // "storage:meal-images/<user id>/<file>", and the app swaps it for a short-lived signed link.
 const MEAL_IMAGE_BUCKET = 'meal-images';
@@ -192,27 +232,7 @@ export const DataLayer = {
         .eq('id', user.id)
         .single();
       if (data) {
-        // Defaults here are for a brand-new account, not the demo profile.
-        return {
-          id: data.id,
-          email: data.email ?? user.email ?? '',
-          display_name: data.display_name ?? 'Plate Pal Friend',
-          avatar_url: data.avatar_url ?? INITIAL_PROFILE.avatar_url,
-          avatar_mascot: data.avatar_mascot ?? 'happy',
-          streak_count: data.streak_count ?? 0,
-          best_streak: data.best_streak ?? 0,
-          streak_freezes: data.streak_freezes ?? 0,
-          xp: data.xp ?? 0,
-          level: data.level ?? 1,
-          level_name: data.level_name ?? 'Beginner Eater',
-          league: data.league ?? 'Bronze',
-          joined_date: data.created_at
-            ? new Date(data.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-            : '',
-          badges: Array.isArray(data.badges) && data.badges.length > 0 ? data.badges : LOCKED_BADGES,
-          tracked_nutrients: Array.isArray(data.tracked_nutrients) ? data.tracked_nutrients : undefined,
-          plan: data.plan === 'subscription' ? 'subscription' : 'free',
-        };
+        return rowToProfile(data, user.email);
       }
     }
     const stored = getStored<Profile>(STORAGE_KEYS.PROFILE, INITIAL_PROFILE);
@@ -248,6 +268,153 @@ export const DataLayer = {
       doctorAmounts[row.nutrient_key] = Number(row.amount);
     }
     return resolveNutrientLimits(plan, doctorAmounts);
+  },
+
+  // ---------------------------------------------------------------------------
+  // Doctor side (read-only). The database only returns linked patients who are
+  // on the subscription plan, so these never expose anyone else's data.
+  // ---------------------------------------------------------------------------
+
+  /** The signed-in doctor's linked patients, with today's totals and last meal. */
+  async getMyPatients(): Promise<PatientSummary[]> {
+    const cloud = await getCloudSession();
+    if (!cloud) return [];
+    const { data: links, error } = await cloud.supabase
+      .from('doctor_patients')
+      .select('patient_id, linked_at')
+      .eq('doctor_id', cloud.user.id)
+      .order('linked_at', { ascending: false });
+    if (error || !links || links.length === 0) {
+      if (error) console.error('Could not load your patients:', error.message);
+      return [];
+    }
+    const ids = links.map((l) => l.patient_id as string);
+
+    const [profilesRes, limitsRes, mealsRes] = await Promise.all([
+      cloud.supabase.from('profiles').select('*').in('id', ids),
+      cloud.supabase.from('nutrient_limits').select('user_id, nutrient_key, amount').in('user_id', ids),
+      // Recent meals of all patients in one request (enough for "last meal" and "today")
+      cloud.supabase
+        .from('meals')
+        .select('*')
+        .in('user_id', ids)
+        .order('logged_at', { ascending: false })
+        .limit(500),
+    ]);
+
+    const profiles = new Map<string, Profile>();
+    for (const row of profilesRes.data ?? []) profiles.set(row.id, rowToProfile(row));
+
+    const today = new Date();
+    return links.map((link) => {
+      const id = link.patient_id as string;
+      const profile = profiles.get(id) ?? null;
+      const amounts: Record<string, number> = {};
+      for (const row of limitsRes.data ?? []) {
+        if (row.user_id === id) amounts[row.nutrient_key] = Number(row.amount);
+      }
+      const meals = (mealsRes.data ?? []).filter((m) => m.user_id === id).map(rowToMeal);
+      const todayConfirmed = this.filterMealsByDate(meals, today).filter((m) => m.status !== 'pending_intake');
+      return {
+        id,
+        linkedAt: link.linked_at as string,
+        profile,
+        limits: resolveNutrientLimits(profile?.plan === 'subscription' ? 'subscription' : 'free', amounts),
+        todayTotals: sumNutrientMaps(todayConfirmed),
+        lastMealAt: meals[0]?.logged_at ?? null,
+      };
+    });
+  },
+
+  /** One linked patient's profile, or null when the doctor has no access. */
+  async getPatientProfile(patientId: string): Promise<Profile | null> {
+    const cloud = await getCloudSession();
+    if (!cloud) return null;
+    const { data } = await cloud.supabase.from('profiles').select('*').eq('id', patientId).maybeSingle();
+    return data ? rowToProfile(data) : null;
+  },
+
+  /** All meals of one linked patient, newest first. */
+  async getPatientMeals(patientId: string): Promise<Meal[]> {
+    const cloud = await getCloudSession();
+    if (!cloud) return [];
+    const { data, error } = await cloud.supabase
+      .from('meals')
+      .select('*')
+      .eq('user_id', patientId)
+      .order('logged_at', { ascending: false });
+    if (error) {
+      console.error('Could not load patient meals:', error.message);
+      return [];
+    }
+    return (data ?? []).map(rowToMeal);
+  },
+
+  /** One linked patient's daily limits (their plan + any doctor-set amounts). */
+  async getPatientLimits(patient: Profile): Promise<Record<string, NutrientLimit>> {
+    const cloud = await getCloudSession();
+    if (!cloud) return GUIDELINE_LIMITS;
+    const { data } = await cloud.supabase
+      .from('nutrient_limits')
+      .select('nutrient_key, amount')
+      .eq('user_id', patient.id);
+    const amounts: Record<string, number> = {};
+    for (const row of data ?? []) amounts[row.nutrient_key] = Number(row.amount);
+    return resolveNutrientLimits(patient.plan === 'subscription' ? 'subscription' : 'free', amounts);
+  },
+
+  /** True when a user is signed in to a cloud account (doctor linking needs one). */
+  async isSignedIn(): Promise<boolean> {
+    return (await getCloudSession()) !== null;
+  },
+
+  /** The doctor this patient is linked to, or null. */
+  async getMyDoctor(): Promise<LinkedDoctor | null> {
+    const cloud = await getCloudSession();
+    if (!cloud) return null;
+    const { data, error } = await cloud.supabase.rpc('my_doctor');
+    if (error) {
+      console.error('Could not load your doctor:', error.message);
+      return null;
+    }
+    const row = Array.isArray(data) ? data[0] : null;
+    return row ? { name: row.doctor_name ?? '', linkedAt: row.linked_at } : null;
+  },
+
+  /** Looks up a doctor's name from their code (shown before the patient confirms). */
+  async previewDoctor(code: string): Promise<string | null> {
+    const cloud = await getCloudSession();
+    if (!cloud || !code.trim()) return null;
+    const { data, error } = await cloud.supabase.rpc('preview_doctor', { code: code.trim() });
+    if (error) {
+      console.error('Could not look up doctor code:', error.message);
+      return null;
+    }
+    return typeof data === 'string' && data ? data : null;
+  },
+
+  /** Links the signed-in patient to the doctor with this code (replaces any previous doctor). */
+  async linkDoctor(code: string): Promise<{ doctorName: string } | { error: LinkDoctorError }> {
+    const cloud = await getCloudSession();
+    if (!cloud) return { error: 'not_signed_in' };
+    const { data, error } = await cloud.supabase.rpc('link_doctor', { code: code.trim() });
+    if (error) {
+      const known: LinkDoctorError[] = ['not_signed_in', 'subscription_required', 'doctor_not_found', 'cannot_link_self'];
+      return { error: known.find((k) => error.message.includes(k)) ?? 'unknown' };
+    }
+    return { doctorName: typeof data === 'string' ? data : '' };
+  },
+
+  /** Disconnects the patient from their doctor; the doctor loses access immediately. */
+  async unlinkDoctor(): Promise<boolean> {
+    const cloud = await getCloudSession();
+    if (!cloud) return false;
+    const { error } = await cloud.supabase.from('doctor_patients').delete().eq('patient_id', cloud.user.id);
+    if (error) {
+      console.error('Could not disconnect your doctor:', error.message);
+      return false;
+    }
+    return true;
   },
 
   async getGoals(): Promise<Goal[]> {
@@ -318,9 +485,11 @@ export const DataLayer = {
     const cloud = await getCloudSession();
     if (cloud) {
       // Signed-in users only ever see their own cloud meals, even when there are none yet.
+      // Filter by owner: doctors can also read their patients' meals, which must not mix in here.
       const { data, error } = await cloud.supabase
         .from('meals')
         .select('*')
+        .eq('user_id', cloud.user.id)
         .order('logged_at', { ascending: false });
       if (error) {
         console.error('Could not load meals:', error.message);

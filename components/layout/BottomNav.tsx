@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Pill, Camera, Utensils, User } from 'lucide-react';
+import { Home, Pill, Camera, Utensils, User, Stethoscope } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { Mascot } from '../mascot/Mascot';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
@@ -36,7 +36,10 @@ export function BottomNav() {
   }, [pathname]);
 
   const navItems = [
-    { label: t.nav.home.split(' ')[0] || 'Home', href: '/', icon: Home, isProfile: false },
+    // Doctors start on their patient list instead of Home
+    profile?.role === 'doctor'
+      ? { label: t.doctorPortal.navPatients, href: '/doctor', icon: Stethoscope, isProfile: false }
+      : { label: t.nav.home.split(' ')[0] || 'Home', href: '/', icon: Home, isProfile: false },
     { label: t.nav.rx, href: '/prescription', icon: Pill, isProfile: false },
     // Center camera item handled specially
     { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, isProfile: false },
@@ -56,7 +59,7 @@ export function BottomNav() {
       <div className="relative flex items-center justify-around h-16 max-w-lg mx-auto px-3">
         {/* First 2 items */}
         {navItems.slice(0, 2).map((item) => {
-          const isActive = pathname === item.href;
+          const isActive = pathname === item.href || (item.href === '/doctor' && pathname.startsWith('/doctor/'));
           const Icon = item.icon;
           return (
             <Link

@@ -34,6 +34,10 @@ interface PortionCardProps {
   onClick?: () => void;
   onDelete?: () => void;
   onIntakeUpdated?: (updatedMeal: Meal) => void;
+  /** Doctor view: no editing, deleting or test buttons; shows recommended -> ate per food */
+  readOnly?: boolean;
+  /** Show these nutrients instead of the signed-in user's own tracked list (e.g. the patient's) */
+  trackedNutrientKeys?: string[];
 }
 
 export function PortionCard({
@@ -42,11 +46,14 @@ export function PortionCard({
   onClick,
   onDelete,
   onIntakeUpdated,
+  readOnly = false,
+  trackedNutrientKeys,
 }: PortionCardProps) {
   const { t, language } = useTranslation();
-  const trackedNutrients = useTrackedNutrients();
+  const ownTrackedNutrients = useTrackedNutrients();
+  const trackedNutrients = trackedNutrientKeys ?? ownTrackedNutrients;
   const isPending = meal.status === 'pending_intake';
-  const [isTrackerOpen, setIsTrackerOpen] = useState<boolean>(isPending);
+  const [isTrackerOpen, setIsTrackerOpen] = useState<boolean>(isPending && !readOnly);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isScanOpen, setIsScanOpen] = useState<boolean>(false);
   // Private photos need a temporary signed link before they can be shown.
@@ -176,6 +183,7 @@ export function PortionCard({
             <span>{t.portionCard.intakeStatusPending}</span>
           </div>
 
+          {!readOnly && (
           <div className="flex items-center gap-2">
             {/* Quick Testing Simulation Pill */}
             <button
@@ -209,6 +217,7 @@ export function PortionCard({
               )}
             </button>
           </div>
+          )}
         </div>
       )}
 
@@ -340,7 +349,7 @@ export function PortionCard({
             )}
 
             {/* Edit intake toggle button for confirmed meals */}
-            {!isPending && (
+            {!isPending && !readOnly && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -356,8 +365,30 @@ export function PortionCard({
         </div>
       </div>
 
+      {/* Doctor view: what the AI recommended vs what the patient actually ate, per food */}
+      {readOnly && meal.components && meal.components.length > 0 && (
+        <div className="mt-3 pt-3 border-t border-dashed border-stone-200 space-y-1.5">
+          {meal.components.map((c) => (
+            <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-stone-800 truncate">{c.name}</span>
+              <span className="flex items-center gap-1.5 shrink-0 text-[11px] font-bold">
+                <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                  {t.portionCard.recShort} {c.recommendedIntakePercent ?? 100}%
+                </span>
+                <span className="text-stone-400">→</span>
+                <span className="text-stone-900 bg-stone-100 border border-stone-200 px-1.5 py-0.5 rounded-md">
+                  {isPending || c.actualIntakePercent === undefined
+                    ? t.doctorPortal.notRecorded
+                    : `${t.portionCard.ateShort} ${c.actualIntakePercent}%`}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Actual Intake Tracker Panel (Requirement 2) */}
-      {isTrackerOpen && (
+      {isTrackerOpen && !readOnly && (
         <div className="mt-4 pt-4 border-t-2 border-dashed border-stone-200/90 space-y-4 animate-fadeIn">
           {/* Tracker Header */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 bg-stone-50 p-3 rounded-2xl border border-stone-200">
