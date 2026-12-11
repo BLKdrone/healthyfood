@@ -10,6 +10,7 @@ import { PortionCard } from '@/components/ui/PortionCard';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { NutritionSummary } from '@/components/summary/NutritionSummary';
 import { DatePickerPopup } from '@/components/calendar/DatePickerPopup';
+import { PatientLimitsEditor } from '@/components/doctor/PatientLimitsEditor';
 import type { SummaryPeriod } from '@/lib/nutrition/summary';
 import { DataLayer } from '@/lib/data-layer';
 import type { Meal, Profile } from '@/lib/mock-data';
@@ -30,8 +31,18 @@ export default function PatientDayPage() {
   const [meals, setMeals] = useState<Meal[]>([]);
   const [limits, setLimits] = useState<Record<string, NutrientLimit>>({});
   const [date, setDate] = useState<Date>(() => new Date());
-  // One switch for everything: 30 days / 7 days (summary) or a single day
-  const [view, setView] = useState<'day' | SummaryPeriod>(30);
+  // One switch for everything: 30 days / 7 days (summary), a single day, or editing limits
+  const [view, setView] = useState<'day' | 'limits' | SummaryPeriod>(30);
+  // Bumped after a save so the limits editor starts again from the saved values
+  const [limitsVersion, setLimitsVersion] = useState(0);
+  const [limitsJustSaved, setLimitsJustSaved] = useState(false);
+
+  const reloadLimits = async () => {
+    if (!patient) return;
+    setLimits(await DataLayer.getPatientLimits(patient));
+    setLimitsVersion((v) => v + 1);
+    setLimitsJustSaved(true);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -118,24 +129,42 @@ export default function PatientDayPage() {
           <h1 className="text-2xl font-black text-stone-900">{patient.display_name}</h1>
         </div>
 
-        {/* One switch: 30 days / 7 days / Day */}
+        {/* One switch: 30 days / 7 days / Day / Limits */}
         <div className="inline-flex self-start sm:self-auto rounded-full border-2 border-stone-200 bg-white p-0.5" role="group">
-          {([30, 7, 'day'] as const).map((v) => (
+          {([30, 7, 'day', 'limits'] as const).map((v) => (
             <button
               key={v}
               type="button"
               aria-pressed={view === v}
-              onClick={() => setView(v)}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${view === v ? 'bg-sky-600 text-white' : 'text-stone-600 hover:bg-stone-100'
+              onClick={() => {
+                setView(v);
+                setLimitsJustSaved(false);
+              }}
+              className={`px-3 sm:px-4 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${view === v ? 'bg-sky-600 text-white' : 'text-stone-600 hover:bg-stone-100'
                 }`}
             >
-              {v === 'day' ? t.summary.tabDay : v === 7 ? t.summary.period7 : t.summary.period30}
+              {v === 'day'
+                ? t.summary.tabDay
+                : v === 'limits'
+                  ? t.doctorPortal.tabLimits
+                  : v === 7
+                    ? t.summary.period7
+                    : t.summary.period30}
             </button>
           ))}
         </div>
       </header>
 
-      {view !== 'day' ? (
+      {view === 'limits' ? (
+        <PatientLimitsEditor
+          key={limitsVersion}
+          patientId={patient.id}
+          limits={limits}
+          trackedKeys={tracked}
+          justSaved={limitsJustSaved}
+          onSaved={reloadLimits}
+        />
+      ) : view !== 'day' ? (
         <NutritionSummary
           meals={meals}
           limits={limits}

@@ -25,6 +25,7 @@ import {
   sumNutrientMaps,
   resolveNutrientLimits,
   GUIDELINE_LIMITS,
+  TRACKED_NUTRIENTS,
   type NutrientLimit,
   type UserPlan,
 } from './nutrition/nutrients';
@@ -361,6 +362,50 @@ export const DataLayer = {
     const amounts: Record<string, number> = {};
     for (const row of data ?? []) amounts[row.nutrient_key] = Number(row.amount);
     return resolveNutrientLimits(patient.plan === 'subscription' ? 'subscription' : 'free', amounts);
+  },
+
+  /**
+   * Doctor saves a linked patient's limits. `changes` maps nutrient key to the new daily
+   * amount, or to null to go back to the guideline. The database only accepts this for the
+   * doctor's own linked, subscribed patients and records who changed it and when.
+   */
+  async setPatientLimits(
+    patientId: string,
+    changes: Record<string, number | null>
+  ): Promise<{ ok: boolean; error?: string }> {
+    const cloud = await getCloudSession();
+    if (!cloud) return { ok: false, error: 'not_signed_in' };
+
+    const known = new Set(TRACKED_NUTRIENTS.filter((d) => d.dailyGuide).map((d) => d.key));
+    const upserts: { user_id: string; nutrient_key: string; amount: number }[] = [];
+    const resets: string[] = [];
+    for (const [key, amount] of Object.entries(changes)) {
+      if (!known.has(key)) continue;
+      if (amount === null) resets.push(key);
+      else if (Number.isFinite(amount) && amount > 0) upserts.push({ user_id: patientId, nutrient_key: key, amount });
+    }
+
+    if (upserts.length > 0) {
+      const { error } = await cloud.supabase
+        .from('nutrient_limits')
+        .upsert(upserts, { onConflict: 'user_id,nutrient_key' });
+      if (error) {
+        console.error('Could not save patient limits:', error.message);
+        return { ok: false, error: error.message };
+      }
+    }
+    if (resets.length > 0) {
+      const { error } = await cloud.supabase
+        .from('nutrient_limits')
+        .delete()
+        .eq('user_id', patientId)
+        .in('nutrient_key', resets);
+      if (error) {
+        console.error('Could not reset patient limits:', error.message);
+        return { ok: false, error: error.message };
+      }
+    }
+    return { ok: true };
   },
 
   /** True when a user is signed in to a cloud account (doctor linking needs one). */

@@ -359,6 +359,20 @@ export interface TranslationDictionary {
     goToToday: string;
     prevMonth: string;
     nextMonth: string;
+    tabLimits: string;
+    limitsEditTitle: string;
+    limitsEditDesc: string;
+    limitsGuideline: string;
+    limitsReset: string;
+    limitsSave: string;
+    limitsSaving: string;
+    limitsSaved: string;
+    limitsSaveFailed: string;
+    limitsInvalid: string;
+    limitsTooHigh: string;
+    limitsUnsaved: string;
+    limitsOtherNutrients: string;
+    limitsNotTracked: string;
   };
   summary: {
     title: string;

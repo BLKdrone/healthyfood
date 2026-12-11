@@ -479,3 +479,41 @@ DROP POLICY IF EXISTS "Doctors can view linked patients' meal images" ON storage
 CREATE POLICY "Doctors can view linked patients' meal images"
   ON storage.objects FOR SELECT TO authenticated
   USING (bucket_id = 'meal-images' AND public.is_doctor_of((storage.foldername(name))[1]));
+
+-- 6. DOCTOR WRITE ACCESS to linked (subscribed) patients' limits
+--    (from migration 2026-12-16-doctor-edit-limits)
+-- 6a. WRITE RULES for doctors (reading was already allowed in 2026-12-15).
+GRANT INSERT, UPDATE, DELETE ON public.nutrient_limits TO authenticated;
+
+DROP POLICY IF EXISTS "Doctors can add linked patients' limits" ON public.nutrient_limits;
+CREATE POLICY "Doctors can add linked patients' limits"
+  ON public.nutrient_limits FOR INSERT TO authenticated
+  WITH CHECK (public.is_doctor_of(user_id::text));
+
+DROP POLICY IF EXISTS "Doctors can change linked patients' limits" ON public.nutrient_limits;
+CREATE POLICY "Doctors can change linked patients' limits"
+  ON public.nutrient_limits FOR UPDATE TO authenticated
+  USING (public.is_doctor_of(user_id::text))
+  WITH CHECK (public.is_doctor_of(user_id::text));
+
+DROP POLICY IF EXISTS "Doctors can remove linked patients' limits" ON public.nutrient_limits;
+CREATE POLICY "Doctors can remove linked patients' limits"
+  ON public.nutrient_limits FOR DELETE TO authenticated
+  USING (public.is_doctor_of(user_id::text));
+
+-- 2. WHO + WHEN are filled in by the database, so they cannot be faked.
+--    (Edits you make by hand in the dashboard have no signed-in user, so the
+--    existing set_by value is kept.)
+CREATE OR REPLACE FUNCTION public.stamp_nutrient_limit()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.set_by := COALESCE(auth.uid(), NEW.set_by);
+  NEW.updated_at := now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public;
+
+DROP TRIGGER IF EXISTS stamp_nutrient_limit ON public.nutrient_limits;
+CREATE TRIGGER stamp_nutrient_limit
+  BEFORE INSERT OR UPDATE ON public.nutrient_limits
+  FOR EACH ROW EXECUTE FUNCTION public.stamp_nutrient_limit();
