@@ -40,7 +40,10 @@ export function BottomNav() {
     profile?.role === 'doctor'
       ? { label: t.doctorPortal.navPatients, href: '/doctor', icon: Stethoscope, isProfile: false }
       : { label: t.nav.home.split(' ')[0] || 'Home', href: '/', icon: Home, isProfile: false },
-    { label: t.nav.rx, href: '/prescription', icon: Pill, isProfile: false },
+    // The food plan is for patients only
+    ...(profile?.role === 'doctor'
+      ? []
+      : [{ label: t.nav.rx, href: '/prescription', icon: Pill, isProfile: false }]),
     // Center camera item handled specially
     { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, isProfile: false },
     {

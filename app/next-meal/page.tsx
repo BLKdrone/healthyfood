@@ -165,7 +165,7 @@ export default function NextMealPage() {
       sodium_mg: selectedOption.sodium_mg,
       carbs_g: selectedOption.carbs_g,
       protein_g: selectedOption.protein_g,
-      friendly_note: `${t.prescription.badge}: ${getOptionTag(selectedOption)} (${dateLabel})`,
+      friendly_note: `${t.nextMeal.badge}: ${getOptionTag(selectedOption)} (${dateLabel})`,
       logged_at: mealDate.toISOString(),
       time_label: '7:00 PM',
       status: 'pending_intake',

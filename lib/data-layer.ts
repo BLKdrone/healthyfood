@@ -451,7 +451,7 @@ export const DataLayer = {
 
   // ---------------------------------------------------------------------------
   // Doctor <-> patient chat. The database decides who may read or send; see
-  // supabase/migrations/2026-12-17-doctor-patient-chat.sql.
+  // supabase/schema.sql.
   // ---------------------------------------------------------------------------
 
   /** The signed-in user's id, or null for guests. */
