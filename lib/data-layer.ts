@@ -211,6 +211,9 @@ function rowToProfile(data: any, fallbackEmail?: string): Profile {
     plan: data.plan === 'subscription' ? 'subscription' : 'free',
     role: data.role === 'doctor' ? 'doctor' : 'patient',
     doctor_code: data.doctor_code ?? undefined,
+    requested_plan: data.requested_plan ?? undefined,
+    // If the database has no onboarded_at column yet, the field is missing and nobody is asked.
+    needs_setup: data.onboarded_at === null && data.role !== 'doctor',
   };
 }
 
@@ -256,6 +259,44 @@ export const DataLayer = {
     return (await getCloudSession()) !== null;
   },
 
+  /**
+   * Where a visitor must go before using the app: 'login' when signed out, 'welcome' when a
+   * new patient has not finished setup, or null when they may continue.
+   */
+  async getEntryStep(): Promise<'login' | 'welcome' | null> {
+    if (!this.isLive()) return null;
+    if (!(await getCloudSession())) return 'login';
+    return (await this.getProfile()).needs_setup ? 'welcome' : null;
+  },
+
+  /** Saves the setup answers and marks setup as finished. True when saved. */
+  async completeSetup(answers: {
+    displayName: string;
+    trackedNutrients: string[];
+    requestedPlan: UserPlan;
+  }): Promise<boolean> {
+    const cloud = await getCloudSession();
+    if (!cloud) return false;
+    const now = new Date().toISOString();
+    const { data, error } = await cloud.supabase
+      .from('profiles')
+      .update({
+        display_name: answers.displayName,
+        tracked_nutrients: answers.trackedNutrients,
+        requested_plan: answers.requestedPlan,
+        onboarded_at: now,
+        updated_at: now,
+      })
+      .eq('id', cloud.user.id)
+      .select('id');
+    if (error || !data?.length) {
+      console.error('Could not save setup:', error?.message ?? 'profile not found');
+      return false;
+    }
+    window.dispatchEvent(new CustomEvent('plate_pal_profile_update'));
+    return true;
+  },
+
   async getProfile(): Promise<Profile> {
     const cloud = await getCloudSession();
     if (cloud) {
@@ -272,6 +313,8 @@ export const DataLayer = {
       // never the demo profile (its numbers must not end up in a real account).
       return rowToProfile({ id: user.id }, user.email);
     }
+    // Signed out of the real app: a blank profile, never the demo person
+    if (this.isLive()) return rowToProfile({ id: '' });
     const stored = getStored<Profile>(STORAGE_KEYS.PROFILE, INITIAL_PROFILE);
     return {
       ...INITIAL_PROFILE,
@@ -743,6 +786,8 @@ export const DataLayer = {
       }
       return (data ?? []).map(rowToMeal);
     }
+    // Signed out of the real app: no demo meals
+    if (this.isLive()) return [];
     return getStored<Meal[]>(STORAGE_KEYS.MEALS, INITIAL_MEALS);
   },
 

@@ -768,16 +768,36 @@ function HomePageContent() {
   );
 }
 
-export default function HomePage() {
+function HomeLoading() {
+  const { t } = useTranslation();
   return (
-    <Suspense
-      fallback={
-        <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-3">
-          <RefreshCw className="w-8 h-8 text-emerald-500 animate-spin" />
-          <p className="text-sm font-semibold text-stone-500">Loading Plate Pal Dashboard...</p>
-        </div>
-      }
-    >
+    <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-3">
+      <RefreshCw className="w-8 h-8 text-emerald-500 animate-spin" />
+      <p className="text-sm font-semibold text-stone-500">{t.common.loading}</p>
+    </div>
+  );
+}
+
+export default function HomePage() {
+  const router = useRouter();
+  const [canEnter, setCanEnter] = useState(false);
+
+  // Signed-out visitors log in first; new patients finish setup first
+  useEffect(() => {
+    let cancelled = false;
+    DataLayer.getEntryStep().then((step) => {
+      if (cancelled) return;
+      if (step) router.replace(`/${step}`);
+      else setCanEnter(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  if (!canEnter) return <HomeLoading />;
+  return (
+    <Suspense fallback={<HomeLoading />}>
       <HomePageContent />
     </Suspense>
   );

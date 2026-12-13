@@ -1849,6 +1849,24 @@ function CameraFallback() {
 }
 
 export default function CameraPage() {
+  const router = useRouter();
+  const [canEnter, setCanEnter] = useState(false);
+
+  // Log in (and finish setup) before the camera opens, so nobody takes a photo for nothing
+  useEffect(() => {
+    let cancelled = false;
+    DataLayer.getEntryStep().then((step) => {
+      if (cancelled) return;
+      if (step === 'login') router.replace('/login?next=/camera');
+      else if (step === 'welcome') router.replace('/welcome');
+      else setCanEnter(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  if (!canEnter) return <CameraFallback />;
   return (
     <Suspense fallback={<CameraFallback />}>
       <CameraContent />

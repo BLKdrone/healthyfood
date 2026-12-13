@@ -246,6 +246,42 @@ export interface TranslationDictionary {
     signUpBtn: string;
     signOutBtn: string;
   };
+  auth: {
+    signInTitle: string;
+    signUpTitle: string;
+    signInDesc: string;
+    signUpDesc: string;
+    signInTab: string;
+    signUpTab: string;
+    showPassword: string;
+    passwordHint: string;
+    wrongLogin: string;
+    notConfirmed: string;
+    weakPassword: string;
+    tooMany: string;
+    generic: string;
+    checkEmail: string;
+  };
+  welcome: {
+    step: string;
+    nameTitle: string;
+    nameLabel: string;
+    trackTitle: string;
+    trackDesc: string;
+    planTitle: string;
+    freeTitle: string;
+    freeDesc: string;
+    subscriptionTitle: string;
+    subscriptionDesc: string;
+    subscriptionNote: string;
+    back: string;
+    next: string;
+    finish: string;
+    saveFailed: string;
+    requestedTitle: string;
+    requestedDesc: string;
+    start: string;
+  };
   portionCard: {
     portionScore: string;
     intakeStatusPending: string;

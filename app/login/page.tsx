@@ -18,8 +18,6 @@ import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
 import { NutritionSummary } from '@/components/summary/NutritionSummary';
 import {
   Lock,
-  Mail,
-  Database,
   CheckCircle,
   AlertCircle,
   LogOut,
@@ -47,9 +45,9 @@ export default function LoginPage() {
   const router = useRouter();
   const { t, language } = useTranslation();
   const [isConfigured, setIsConfigured] = useState<boolean>(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [authMessage, setAuthMessage] = useState<string | null>(null);
-  const [isError, setIsError] = useState(false);
+  // null = still checking
+  const [isSignedIn, setIsSignedIn] = useState<boolean | null>(null);
+  const [, setIsLoading] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [streakInfo, setStreakInfo] = useState<StreakInfo | null>(null);
@@ -59,7 +57,6 @@ export default function LoginPage() {
   const [isEditingName, setIsEditingName] = useState(false);
   const [editName, setEditName] = useState('');
   const [newGuestName, setNewGuestName] = useState('');
-  const [showCloudAuth, setShowCloudAuth] = useState(false);
 
   useEffect(() => {
     setIsConfigured(isSupabaseConfigured());
@@ -67,6 +64,7 @@ export default function LoginPage() {
   }, []);
 
   async function loadAccountData() {
+    const signedIn = await DataLayer.isSignedIn();
     const p = await DataLayer.getProfile();
     const m = await DataLayer.getMeals();
     const s = DataLayer.calculateStreak(m, p);
@@ -74,33 +72,8 @@ export default function LoginPage() {
     setMeals(m);
     setStreakInfo(s);
     setEditName(p.display_name);
+    setIsSignedIn(signedIn);
   }
-
-  const handleAuth = async (formData: FormData, mode: 'login' | 'signup') => {
-    if (!isConfigured) return;
-    setIsLoading(true);
-    setAuthMessage(null);
-    setIsError(false);
-
-    try {
-      const result = mode === 'login' ? await login(formData) : await signup(formData);
-      if (result?.error) {
-        setIsError(true);
-        setAuthMessage(result.error);
-      } else if (mode === 'signup') {
-        setAuthMessage(language === 'th' ? 'สร้างบัญชีแล้ว! กรุณาตรวจสอบอีเมลหรือเข้าสู่ระบบ' : 'Account created! Please check your email or log in.');
-        setIsError(false);
-      } else {
-        await loadAccountData();
-        fireConfetti();
-      }
-    } catch (err: unknown) {
-      setIsError(true);
-      setAuthMessage(err instanceof Error ? err.message : 'Authentication failed');
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   const handleSaveName = async () => {
     if (!editName.trim() || !profile) return;
@@ -168,6 +141,8 @@ export default function LoginPage() {
     if (isConfigured) {
       await logout();
     }
+    // Back to the top, where the login form now is
+    window.scrollTo({ top: 0 });
     await loadAccountData();
   };
 
@@ -199,6 +174,19 @@ export default function LoginPage() {
     };
     return map[badgeId] || fallback;
   };
+
+  if (isSignedIn === null) {
+    return (
+      <div className="max-w-xl mx-auto space-y-4 py-4">
+        <div className="h-12 rounded-2xl bg-stone-100 animate-pulse" />
+        <div className="h-72 rounded-3xl bg-stone-100 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (isConfigured && !isSignedIn) {
+    return <AuthForm onSignedIn={(path) => router.replace(path)} />;
+  }
 
   return (
     <div className="max-w-xl mx-auto space-y-6 animate-fadeIn py-2 sm:py-4">
@@ -602,98 +590,16 @@ export default function LoginPage() {
         </form>
       </Card> */}
 
-      {/* Cloud Supabase Authentication Section */}
-      <Card variant="white" className="p-5 border-2 border-stone-200/90 shadow-sm">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <Database className="w-4 h-4 text-sky-600" />
-            <h3 className="text-sm font-bold uppercase tracking-wider text-stone-700">
-              {t.login.cloudAuthTitle}
-            </h3>
+      {/* Local demo mode: no accounts, everything stays in this browser */}
+      {!isConfigured && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm flex items-start gap-2.5">
+          <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold">{t.login.guestModeTitle}</p>
+            <p>{t.login.guestModeDesc}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowCloudAuth(!showCloudAuth)}
-            className="text-xs font-bold text-sky-700 hover:underline cursor-pointer"
-          >
-            {showCloudAuth ? (language === 'th' ? 'ซ่อนการเข้าสู่ระบบ' : 'Hide Login') : (language === 'th' ? 'แสดงการเข้าสู่ระบบ' : 'Show Email Login')}
-          </button>
         </div>
-
-        {!isConfigured ? (
-          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <p className="font-bold">{t.login.guestModeTitle}</p>
-              <p className="text-amber-800/90 leading-relaxed">
-                {t.login.guestModeDesc}
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
-            <CheckCircle className="w-4 h-4 text-emerald-600" />
-            <span>Supabase Cloud Sync is configured & active.</span>
-          </div>
-        )}
-
-        {showCloudAuth && (
-          <form action={(formData) => handleAuth(formData, 'login')} className="mt-4 space-y-3 pt-3 border-t border-stone-100">
-            <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">{t.login.emailLabel}</label>
-              <div className="relative">
-                <input
-                  type="email"
-                  name="email"
-                  placeholder="alex@platepal.app"
-                  disabled={!isConfigured}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-xs focus:outline-none focus:border-emerald-500 disabled:bg-stone-100"
-                />
-                <Mail className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-3" />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">{t.login.passwordLabel}</label>
-              <div className="relative">
-                <input
-                  type="password"
-                  name="password"
-                  placeholder="••••••••"
-                  disabled={!isConfigured}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 text-xs focus:outline-none focus:border-emerald-500 disabled:bg-stone-100"
-                />
-                <Lock className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-3" />
-              </div>
-            </div>
-
-            {authMessage && (
-              <div className={`p-2.5 rounded-xl text-xs flex items-center gap-2 ${isError ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'}`}>
-                {isError ? <AlertCircle className="w-3.5 h-3.5 text-rose-500" /> : <CheckCircle className="w-3.5 h-3.5 text-emerald-500" />}
-                <span>{authMessage}</span>
-              </div>
-            )}
-
-            <div className="flex gap-2 pt-1">
-              <button
-                type="submit"
-                disabled={isLoading || !isConfigured}
-                className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                {isLoading ? t.common.loading : t.login.signInBtn}
-              </button>
-              <button
-                type="submit"
-                formAction={(formData) => handleAuth(formData, 'signup')}
-                disabled={isLoading || !isConfigured}
-                className="flex-1 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                {t.login.signUpBtn}
-              </button>
-            </div>
-          </form>
-        )}
-      </Card>
+      )}
 
       {/* Logout Action Button */}
       <div className="pt-2 flex justify-center">
@@ -714,6 +620,133 @@ export default function LoginPage() {
         profile={profile}
         onProfileUpdate={(updated) => setProfile(updated)}
       />
+    </div>
+  );
+}
+
+/** Email and password form: the only thing signed-out visitors see on this page. */
+function AuthForm({ onSignedIn }: { onSignedIn: (path: string) => void }) {
+  const { t } = useTranslation();
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [showPassword, setShowPassword] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    const next = new URLSearchParams(window.location.search).get('next');
+    setIsBusy(true);
+    setMessage(null);
+    try {
+      const result = mode === 'login' ? await login(formData, next) : await signup(formData);
+      if (result.status === 'signed_in') {
+        onSignedIn(result.path);
+        return; // Keep the button disabled while the next page opens
+      }
+      if (result.status === 'check_email') {
+        setMode('login');
+        setMessage({ text: t.auth.checkEmail, isError: false });
+      } else {
+        setMessage({ text: t.auth[result.error], isError: true });
+      }
+    } catch {
+      setMessage({ text: t.auth.generic, isError: true });
+    }
+    setIsBusy(false);
+  };
+
+  const inputClass =
+    'w-full min-h-[52px] px-4 rounded-2xl border-2 border-stone-300 bg-white text-base text-stone-900 focus:outline-none focus:border-emerald-600';
+
+  return (
+    <div className="max-w-md mx-auto space-y-5 animate-fadeIn py-2 sm:py-4">
+      <div className="flex justify-end">
+        <LanguageSwitcher />
+      </div>
+
+      <Card variant="white" className="p-5 sm:p-7 space-y-5">
+        <div className="text-center space-y-1">
+          <div className="flex justify-center">
+            <Mascot expression="happy" size="md" />
+          </div>
+          <h1 className="text-2xl font-black text-stone-900">
+            {mode === 'login' ? t.auth.signInTitle : t.auth.signUpTitle}
+          </h1>
+          <p className="text-base text-stone-600">{mode === 'login' ? t.auth.signInDesc : t.auth.signUpDesc}</p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-stone-100">
+          {(['login', 'signup'] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={mode === option}
+              onClick={() => {
+                setMode(option);
+                setMessage(null);
+              }}
+              className={`min-h-[48px] rounded-xl text-base font-bold cursor-pointer ${
+                mode === option ? 'bg-white text-emerald-800 shadow-sm' : 'text-stone-600'
+              }`}
+            >
+              {option === 'login' ? t.auth.signInTab : t.auth.signUpTab}
+            </button>
+          ))}
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="auth-email" className="block text-base font-bold text-stone-800 mb-1">
+              {t.login.emailLabel}
+            </label>
+            <input id="auth-email" type="email" name="email" required autoComplete="email" className={inputClass} />
+          </div>
+          <div>
+            <label htmlFor="auth-password" className="block text-base font-bold text-stone-800 mb-1">
+              {t.login.passwordLabel}
+            </label>
+            <input
+              id="auth-password"
+              type={showPassword ? 'text' : 'password'}
+              name="password"
+              required
+              minLength={mode === 'signup' ? 6 : undefined}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              className={inputClass}
+            />
+            {mode === 'signup' && <p className="text-sm text-stone-600 mt-1">{t.auth.passwordHint}</p>}
+            <label className="mt-1 inline-flex items-center gap-2 min-h-[44px] text-base text-stone-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showPassword}
+                onChange={(e) => setShowPassword(e.target.checked)}
+                className="w-5 h-5 accent-emerald-700"
+              />
+              {t.auth.showPassword}
+            </label>
+          </div>
+
+          {message && (
+            <p
+              role="alert"
+              className={`p-3 rounded-2xl text-base font-semibold ${
+                message.isError ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              {message.text}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={isBusy}
+            className="w-full min-h-[52px] rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-lg font-bold disabled:opacity-60 cursor-pointer"
+          >
+            {isBusy ? t.common.loading : mode === 'login' ? t.auth.signInTitle : t.auth.signUpTitle}
+          </button>
+        </form>
+      </Card>
     </div>
   );
 }

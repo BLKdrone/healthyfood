@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   -- 'doctor' accounts get an automatic doctor_code (admin-only columns)
   role TEXT NOT NULL DEFAULT 'patient' CHECK (role IN ('patient', 'doctor')),
   doctor_code TEXT UNIQUE,
+  -- Setup screens: empty until a new user finishes them
+  onboarded_at TIMESTAMPTZ,
+  -- Plan chosen during setup. Only a request: the admin turns a subscription on with `plan`
+  requested_plan TEXT CHECK (requested_plan IN ('free', 'subscription')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -267,7 +271,7 @@ GRANT UPDATE (
   display_name, avatar_url, avatar_mascot,
   streak_count, best_streak, streak_freezes,
   xp, level, level_name, league, badges,
-  tracked_nutrients, updated_at
+  tracked_nutrients, onboarded_at, requested_plan, updated_at
 ) ON public.profiles TO authenticated;
 -- Profiles are created by the sign-up trigger, never by users.
 REVOKE INSERT ON public.profiles FROM anon, authenticated;
