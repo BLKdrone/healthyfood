@@ -287,7 +287,7 @@ export default function PrescriptionPage() {
         </Card>
       </section>
 
-      <section className="space-y-3">
+      {/* <section className="space-y-3">
         <div>
           <h2 className="text-lg sm:text-xl font-black text-stone-900">{t.prescription.mealIdeasTitle}</h2>
           <p className="text-sm text-stone-600">{t.prescription.mealIdeasSubtitle}</p>
@@ -304,9 +304,9 @@ export default function PrescriptionPage() {
                   sizes="(max-width: 768px) 100vw, 33vw"
                 />
               </div>
-              <h3 className="text-base font-bold text-stone-900 leading-snug">{getDishTitle(dish)}</h3>
+              <h3 className="text-base font-bold text-stone-900 leading-snug">{getDishTitle(dish)}</h3>*/}
               {/* Only the nutrients this user tracks */}
-              <div className="flex flex-wrap gap-1.5">
+              {/*<div className="flex flex-wrap gap-1.5">
                 {getPresentNutrients(dish, {
                   language,
                   context: 'report',
@@ -324,7 +324,7 @@ export default function PrescriptionPage() {
             </Card>
           ))}
         </div>
-      </section>
+      </section> */}
     </div>
   );
 }

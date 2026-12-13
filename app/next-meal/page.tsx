@@ -1,560 +1,432 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
-import Image from 'next/image';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { CheckCircle2, Heart, Info, RefreshCw, Sparkles } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Mascot } from '@/components/mascot/Mascot';
 import { ResponsiveSheet } from '@/components/ui/ResponsiveSheet';
-import { fireConfetti } from '@/components/effects/Confetti';
-import { MealPlannerCalendar, formatDateKey } from '@/components/calendar/MealPlannerCalendar';
 import { DataLayer } from '@/lib/data-layer';
-import type { NextMealOption, Meal } from '@/lib/mock-data';
+import type { Meal } from '@/lib/mock-data';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
-import { extractNutrientMap, getPresentNutrients, sumNutrientMaps, TRACKED_NUTRIENTS } from '@/lib/nutrition/nutrients';
-import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
-import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
 import {
-  Sparkles,
-  CheckCircle2,
-  Clock,
-  Flame,
-  ArrowRight,
-  Info,
-} from 'lucide-react';
+  suggestMeals,
+  type DayAmount,
+  type FavouriteDish,
+  type MainMeal,
+  type SuggestedDish,
+} from '@/lib/ai/meal-suggester';
+import {
+  TRACKED_NUTRIENTS,
+  extractNutrientMap,
+  getPresentNutrients,
+  normalizeTrackedKeys,
+  sumNutrientMaps,
+  type NutrientLimit,
+} from '@/lib/nutrition/nutrients';
 
+const MEALS: MainMeal[] = ['breakfast', 'lunch', 'dinner'];
+/** Usual hour of each meal, used when someone plans a meal for later today */
+const MEAL_HOUR: Record<MainMeal, number> = { breakfast: 7, lunch: 12, dinner: 18 };
+const HISTORY_DAYS = 90;
+const SUGGESTION_COMPONENT_ID = 'ai-suggestion';
+
+function getCurrentMeal(): MainMeal {
+  const hour = new Date().getHours();
+  if (hour >= 4 && hour < 11) return 'breakfast';
+  if (hour >= 11 && hour < 15) return 'lunch';
+  return 'dinner';
+}
+
+const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** True when every food in the meal was eaten in exactly the recommended amount. */
+function followedFully(meal: Meal): boolean {
+  const foods = meal.components ?? [];
+  return (
+    meal.status === 'intake_confirmed' &&
+    foods.length > 0 &&
+    foods.every((c) => c.actualIntakePercent !== undefined && c.actualIntakePercent === (c.recommendedIntakePercent ?? 100))
+  );
+}
+
+/** Learns from past meals: dishes followed 100%, and dishes eaten most. Most frequent first. */
+function readHistory(meals: Meal[]): { favourites: FavouriteDish[]; oftenEaten: string[] } {
+  const since = Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  const recent = meals
+    .filter((m) => m.status !== 'pending_intake' && new Date(m.logged_at).getTime() >= since)
+    .sort((a, b) => new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime());
+
+  const groupByCount = (list: Meal[]) => {
+    const groups = new Map<string, { latest: Meal; count: number }>();
+    for (const meal of list) {
+      const key = normalize(meal.title);
+      const group = groups.get(key);
+      if (group) group.count += 1;
+      else groups.set(key, { latest: meal, count: 1 });
+    }
+    return [...groups.values()].sort((a, b) => b.count - a.count).map((g) => g.latest);
+  };
+
+  return {
+    favourites: groupByCount(recent.filter((m) => followedFully(m) && m.calories >= 50)).map((m) => ({
+      title: m.title,
+      // Saved suggestions keep their portion and ingredients in the note; scans list their foods
+      details:
+        m.components?.[0]?.id === SUGGESTION_COMPONENT_ID
+          ? m.friendly_note
+          : (m.components ?? [])
+              .map((c) => c.userConfirmedName || c.name)
+              .filter((name) => normalize(name) !== normalize(m.title))
+              .join(', '),
+      nutrients: extractNutrientMap(m),
+    })),
+    oftenEaten: groupByCount(recent).map((m) => m.title).slice(0, 10),
+  };
+}
+
+interface DayData {
+  meals: Meal[];
+  limits: Record<string, NutrientLimit>;
+  trackedKeys: string[];
+}
+
+/** Suggests the next meal with AI, from what is left today and what this person likes and follows. */
 export default function NextMealPage() {
   const router = useRouter();
   const { t, language } = useTranslation();
-  const trackedNutrients = useTrackedNutrients();
-  // Daily amounts: general guideline (free plan) or doctor-set (subscription)
-  const limits = useNutrientLimits();
-  const [options, setOptions] = useState<NextMealOption[]>([]);
-  const [selectedId, setSelectedId] = useState<string>('opt-low-sodium');
-  const [isChosenModalOpen, setIsChosenModalOpen] = useState<boolean>(false);
-  const [meals, setMeals] = useState<Meal[]>([]);
-  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
+  const [data, setData] = useState<DayData | null>(null);
+  const [mealType, setMealType] = useState<MainMeal>(getCurrentMeal);
+  const [dishes, setDishes] = useState<SuggestedDish[] | null>(null);
+  const [shownTitles, setShownTitles] = useState<string[]>([]);
+  const [isAsking, setIsAsking] = useState(false);
+  const [aiFailed, setAiFailed] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const [savingTitle, setSavingTitle] = useState<string | null>(null);
+  const [savedTitle, setSavedTitle] = useState<string | null>(null);
 
   useEffect(() => {
-    async function load() {
-      const opts = DataLayer.getNextMealOptions();
-      setOptions(opts);
-      const m = await DataLayer.getMeals();
-      setMeals(m);
-    }
-    load();
-  }, []);
+    let cancelled = false;
+    (async () => {
+      const step = await DataLayer.getEntryStep();
+      if (cancelled) return;
+      if (step) {
+        router.replace(`/${step}`);
+        return;
+      }
+      const [profile, limits, meals] = await Promise.all([
+        DataLayer.getProfile(),
+        DataLayer.getNutrientLimits(),
+        DataLayer.getMeals(),
+      ]);
+      if (!cancelled) setData({ meals, limits, trackedKeys: normalizeTrackedKeys(profile.tracked_nutrients) });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
-  const selectedOption = options.find((o) => o.id === selectedId) || options[0];
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        <div className="h-10 w-56 rounded-xl bg-stone-200 animate-pulse" />
+        <div className="h-48 rounded-3xl bg-stone-100 animate-pulse" />
+      </div>
+    );
+  }
 
-  // Daily budget from the user's limits
-  const dailyBudget = {
-    calories: limits.calories.amount,
-    sodium: limits.sodium_mg.amount,
-    carbs: limits.carbs_g.amount,
-    protein: limits.protein_g.amount,
-  };
+  const todayMeals = DataLayer.filterMealsByDate(data.meals, new Date());
+  const unconfirmed = todayMeals.filter((m) => m.status === 'pending_intake');
+  // Meals not confirmed yet count in full, so "left today" never looks safer than it is
+  const eatenToday = sumNutrientMaps(todayMeals);
 
-  // Filter meals for the selected date
-  const dayMeals = useMemo(
-    () => DataLayer.filterMealsByDate(meals, selectedDate),
-    [meals, selectedDate]
-  );
-
-  const isToday = formatDateKey(selectedDate) === formatDateKey(new Date());
-  const dateLabel = isToday
-    ? t.common.today
-    : selectedDate.toLocaleDateString(language === 'th' ? 'th-TH' : 'en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-      });
-
-  // Separate confirmed vs pending intake meals for the chosen date
-  const confirmedDayMeals = useMemo(
-    () => dayMeals.filter((m) => m.status !== 'pending_intake'),
-    [dayMeals]
-  );
-
-  // Consumed actual intake before dinner for the chosen date
-  const consumedCalories = confirmedDayMeals.reduce((sum, m) => sum + m.calories, 0);
-  const consumedSodium = confirmedDayMeals.reduce((sum, m) => sum + m.sodium_mg, 0);
-  const consumedCarbs = confirmedDayMeals.reduce((sum, m) => sum + m.carbs_g, 0);
-  const consumedProtein = confirmedDayMeals.reduce((sum, m) => sum + m.protein_g, 0);
-
-  // Tracked optional nutrients (fat, sugar, ...): same budget cards as sodium/carbs/protein,
-  // measured against the user's daily amount (limit or goal).
-  const extraNutrientRows = useMemo(() => {
-    const consumed = sumNutrientMaps(confirmedDayMeals);
-    const optionMap = selectedOption ? extractNutrientMap(selectedOption) : {};
-    return TRACKED_NUTRIENTS.filter((def) => !def.core && limits[def.key] && trackedNutrients.includes(def.key)).map((def) => {
-      const guide = limits[def.key];
-      const withMeal = (consumed[def.key] ?? 0) + (optionMap[def.key] ?? 0);
-      return {
-        def,
-        guide,
+  const rows = TRACKED_NUTRIENTS.flatMap((def) => {
+    const limit = data.limits[def.key];
+    if (!limit || !(limit.source === 'doctor' || data.trackedKeys.includes(def.key))) return [];
+    // A doctor who sets potassium may be protecting the kidneys, so it is never treated as a target to reach
+    const isMax = limit.kind === 'limit' || (def.key === 'potassium_mg' && limit.source === 'doctor');
+    const eaten = eatenToday[def.key] ?? 0;
+    return [
+      {
+        key: def.key,
         label: language === 'th' ? def.labelTh : def.labelEn,
         unit: language === 'th' ? def.unitTh : def.unitEn,
-        withMeal,
-        remaining: guide.amount - withMeal,
-      };
+        daily: limit.amount,
+        eaten,
+        left: limit.amount - eaten,
+        isMax,
+      },
+    ];
+  });
+
+  const fill = (template: string, values: Record<string, string | number>) =>
+    Object.entries(values).reduce(
+      (text, [key, value]) => text.replace(`{${key}}`, typeof value === 'number' ? Math.round(value).toLocaleString() : value),
+      template
+    );
+
+  const statusText = (row: (typeof rows)[number]) => {
+    const template = row.isMax
+      ? row.left >= 0
+        ? t.nextMeal.left
+        : t.nextMeal.over
+      : row.left > 0
+        ? t.nextMeal.toGo
+        : t.nextMeal.goalReached;
+    return fill(template, { amount: Math.abs(row.left), unit: row.unit });
+  };
+
+  // The reason comes from the person's own numbers: the limit with the least room left
+  const tightest = rows.filter((r) => r.isMax).sort((a, b) => a.left / a.daily - b.left / b.daily)[0];
+  const reasonFor = (dish: SuggestedDish) => {
+    if (!tightest) return '';
+    return fill(tightest.left >= 0 ? t.nextMeal.reasonLeft : t.nextMeal.reasonOver, {
+      nutrient: tightest.label,
+      left: Math.abs(tightest.left),
+      unit: tightest.unit,
+      dish: dish.nutrients[tightest.key] ?? 0,
+      dishUnit: tightest.unit,
     });
-  }, [confirmedDayMeals, selectedOption, trackedNutrients, language, limits]);
-
-  // Baseline remaining before this meal
-  const baselineRemaining = {
-    calories: Math.max(dailyBudget.calories - consumedCalories, 0),
-    sodium: Math.max(dailyBudget.sodium - consumedSodium, 0),
-    carbs: Math.max(dailyBudget.carbs - consumedCarbs, 0),
-    protein: Math.max(dailyBudget.protein - consumedProtein, 0),
   };
 
-  // Projected remaining AFTER chosen meal
-  const projectedAfter = {
-    calories: baselineRemaining.calories - (selectedOption?.calories || 0),
-    sodium: baselineRemaining.sodium - (selectedOption?.sodium_mg || 0),
-    carbs: baselineRemaining.carbs - (selectedOption?.carbs_g || 0),
-    protein: baselineRemaining.protein - (selectedOption?.protein_g || 0),
+  const resetSuggestions = () => {
+    setDishes(null);
+    setShownTitles([]);
+    setHasError(false);
   };
 
-  const getOptionTitle = (opt: NextMealOption) => {
-    if (language !== 'th') return opt.title;
-    if (opt.id === 'opt-low-sodium') return 'สเต็กปลาค็อดอบเลมอนกับควินัวและซูกินีย่าง';
-    if (opt.id === 'opt-high-protein') return 'อกไก่ย่างสมุนไพรกระทะร้อนกับบรอกโคลินีผัด';
-    if (opt.id === 'opt-high-fiber') return 'โบวล์ถั่วชิกพีอบเครื่องเทศกับกะหล่ำดาวสายรุ้ง';
-    return opt.title;
+  const handleSuggest = async () => {
+    setIsAsking(true);
+    setHasError(false);
+    try {
+      const amounts: DayAmount[] = rows.map((r) => ({
+        key: r.key,
+        daily: r.daily,
+        eaten: r.eaten,
+        kind: r.isMax ? 'max' : 'goal',
+      }));
+      const result = await suggestMeals({
+        language,
+        mealType,
+        amounts,
+        ...readHistory(data.meals),
+        exclude: [...todayMeals.map((m) => m.title), ...shownTitles],
+      });
+      if ('error' in result) {
+        router.replace('/login');
+        return;
+      }
+      setDishes(result.dishes);
+      setAiFailed(result.aiFailed);
+      // "Show other dishes" skips these; when nothing is left to show, start over
+      setShownTitles(result.dishes.length > 0 ? [...shownTitles, ...result.dishes.map((d) => d.title)] : []);
+    } catch (err) {
+      console.error('Could not suggest a meal:', err);
+      setHasError(true);
+    } finally {
+      setIsAsking(false);
+    }
   };
 
-  const getOptionTag = (opt: NextMealOption) => {
-    if (language !== 'th') return opt.tag;
-    if (opt.id === 'opt-low-sodium') return 'คุมโซเดียมพิเศษ';
-    if (opt.id === 'opt-high-protein') return 'เสริมโปรตีนลีน';
-    if (opt.id === 'opt-high-fiber') return 'สมดุลไฟเบอร์สูง';
-    return opt.tag;
-  };
-
-  const getOptionDescription = (opt: NextMealOption) => {
-    if (language !== 'th') return opt.description;
-    if (opt.id === 'opt-low-sodium') return 'ปลาค็อดอบสมุนไพรสดและผิวเลมอน เสิร์ฟพร้อมควินัวและซูกินีย่างกระทะ';
-    if (opt.id === 'opt-high-protein') return 'อกไก่ย่างกระทะร้อนหมักโรสแมรี่ เสิร์ฟคู่บรอกโคลินีสดผัดน้ำมันมะกอก';
-    if (opt.id === 'opt-high-fiber') return 'ถั่วชิกพีอบขมิ้นและยี่หร่า พร้อมดอกกะหล่ำย่าง บีทรูท และน้ำสลัดทาฮินีมะนาว';
-    return opt.description;
-  };
-
-  const getOptionWhyThisMeal = (opt: NextMealOption) => {
-    if (language !== 'th') return opt.why_this_meal;
-    if (opt.id === 'opt-low-sodium') return 'มื้อก่อนหน้าของคุณได้รับโซเดียมค่อนข้างมาก เมนูปลาค็อดจานนี้มีโซเดียมเพียง 280 มก. ช่วยให้คุณยังคงอยู่ในเกณฑ์ปลอดภัยของแพทย์สั่ง (<1,800 มก.)';
-    if (opt.id === 'opt-high-protein') return 'คุณยังขาดโปรตีนอีกเพื่อให้ถึงเป้าหมายรายวัน อกไก่จานนี้ให้โปรตีนคุณภาพสูง 42 กรัม โดยไม่เพิ่มคาร์บหรือไขมันส่วนเกิน';
-    if (opt.id === 'opt-high-fiber') return 'กากใยอาหารสูงถึง 14 กรัม ช่วยชะลอการดูดซึมน้ำตาลหลังมื้ออาหาร และช่วยให้อิ่มสบายท้องตลอดคืน';
-    return opt.why_this_meal;
-  };
-
-  const handleChooseMeal = async () => {
-    if (!selectedOption) return;
-
-    const mealDate = new Date(selectedDate);
-    mealDate.setHours(19, 0, 0, 0);
-
-    const newLogged = await DataLayer.logMeal({
-      title: getOptionTitle(selectedOption),
-      meal_type: 'dinner',
-      image_url: selectedOption.image_url,
-      portion_score: 9.7,
-      calories: selectedOption.calories,
-      sodium_mg: selectedOption.sodium_mg,
-      carbs_g: selectedOption.carbs_g,
-      protein_g: selectedOption.protein_g,
-      friendly_note: `${t.nextMeal.badge}: ${getOptionTag(selectedOption)} (${dateLabel})`,
-      logged_at: mealDate.toISOString(),
-      time_label: '7:00 PM',
+  const handleChoose = async (dish: SuggestedDish) => {
+    setSavingTitle(dish.title);
+    const now = new Date();
+    const usualTime = new Date(now);
+    usualTime.setHours(MEAL_HOUR[mealType], 0, 0, 0);
+    const mealTime = usualTime > now ? usualTime : now;
+    const core = {
+      calories: dish.nutrients.calories ?? 0,
+      sodium_mg: dish.nutrients.sodium_mg ?? 0,
+      carbs_g: dish.nutrients.carbs_g ?? 0,
+      protein_g: dish.nutrients.protein_g ?? 0,
+    };
+    const saved = await DataLayer.logMeal({
+      title: dish.title,
+      meal_type: mealType,
+      image_url: '',
+      portion_score: 9,
+      ...core,
+      nutrients: dish.nutrients,
+      estimated_nutrients: dish.nutrients,
+      friendly_note: dish.details,
+      logged_at: mealTime.toISOString(),
       status: 'pending_intake',
-      estimated_calories: selectedOption.calories,
-      estimated_sodium_mg: selectedOption.sodium_mg,
-      estimated_carbs_g: selectedOption.carbs_g,
-      estimated_protein_g: selectedOption.protein_g,
-      // Save every nutrient of the dish (including fat, sugar, fiber, ...)
-      nutrients: extractNutrientMap(selectedOption),
-      estimated_nutrients: extractNutrientMap(selectedOption),
+      // One food at 100% recommended, so eating all of it counts as following the suggestion
+      components: [
+        {
+          id: SUGGESTION_COMPONENT_ID,
+          name: dish.title,
+          category: 'carbs',
+          confidence: 'medium',
+          detectedRatio: 100,
+          recommendedIntakePercent: 100,
+          ...core,
+          nutrients: dish.nutrients,
+        },
+      ],
     });
+    setData({ ...data, meals: [saved, ...data.meals] });
+    setSavingTitle(null);
+    setSavedTitle(dish.title);
+    resetSuggestions();
+  };
 
-    setMeals((prev) => [newLogged, ...prev]);
-    setIsChosenModalOpen(true);
-    fireConfetti();
+  const sourceLabel = {
+    favourite: t.nextMeal.sourceFavourite,
+    ai: t.nextMeal.sourceAi,
+    general: t.nextMeal.sourceGeneral,
   };
 
   return (
-    <div className="space-y-6 sm:space-y-8 animate-fadeIn">
-      {/* Top Header */}
-      <div>
-        <div className="flex items-center gap-2 mb-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-full border border-emerald-200">
-            {t.nextMeal.badge}
-          </span>
-          <span className="text-xs text-stone-500 flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5" /> {t.nextMeal.dinnerPlanner}
-          </span>
-        </div>
-        <h1 className="text-2xl sm:text-3xl font-black text-stone-900 tracking-tight">
-          {t.nextMeal.title}
-        </h1>
-        <p className="text-xs sm:text-sm text-stone-600 mt-1">
-          {t.nextMeal.subtitle}
-        </p>
-      </div>
+    <div className="max-w-2xl mx-auto space-y-6 animate-fadeIn">
+      <header>
+        <h1 className="text-2xl sm:text-3xl font-black text-stone-900">{t.nextMeal.title}</h1>
+        <p className="text-base text-stone-600 mt-1">{t.nextMeal.subtitle}</p>
+      </header>
 
-      {/* Meal Planning Calendar */}
-      <MealPlannerCalendar
-        selectedDate={selectedDate}
-        onSelectDate={setSelectedDate}
-        meals={meals}
-      />
-
-      {/* Earlier meals on selected date banner */}
-      {dayMeals.length > 0 ? (
-        <div className="bg-emerald-50/70 rounded-2xl border border-emerald-200/80 p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-            <span className="font-extrabold text-emerald-900 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              {t.nextMeal.loggedOnDate} {dateLabel}:
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {dayMeals.map((m) => {
-                const isPending = m.status === 'pending_intake';
-                return (
-                  <span
-                    key={m.id}
-                    className={`border text-stone-800 font-semibold px-2.5 py-1 rounded-xl shadow-2xs flex items-center gap-1 ${
-                      isPending ? 'bg-amber-50/80 border-amber-300' : 'bg-white border-emerald-200/90'
-                    }`}
-                  >
-                    <span className="text-[10px] uppercase font-bold text-emerald-700 mr-1">
-                      {m.meal_type}
-                    </span>
-                    <span>{m.title}</span>
-                    <span className="text-stone-500 text-[11px]">
-                      ({isPending ? `~${m.estimated_calories || m.calories} ${t.common.calories}` : `${m.calories} ${t.common.calories}`})
-                    </span>
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-          <span className="text-emerald-800 font-bold whitespace-nowrap bg-white/80 px-2.5 py-1 rounded-lg border border-emerald-200">
-            {consumedCalories} {t.common.calories} {t.nextMeal.confirmedIntake}
-          </span>
-        </div>
-      ) : (
-        <div className="bg-stone-50 rounded-2xl border border-stone-200/80 p-3.5 flex items-center gap-2.5 text-xs text-stone-600">
-          <Info className="w-4 h-4 text-stone-400 shrink-0" />
-          <span>{t.nextMeal.noEarlierMeals}</span>
-        </div>
-      )}
-
-      {/* Dynamic Section: "Your Remaining Needs" Live Dynamic Bars */}
-      <Card variant="white" className="p-5 sm:p-6 border-2 border-stone-200/90 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-stone-100">
-          <div>
-            <h2 className="text-base sm:text-lg font-black text-stone-900 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-emerald-600" /> {t.nextMeal.remainingAllowancesTitle} ({dateLabel})
-            </h2>
-            <p className="text-xs text-stone-500">
-              {t.nextMeal.remainingAllowancesDesc}
-            </p>
-          </div>
-
-          <div className="text-xs font-bold text-stone-700 bg-stone-100 px-3 py-1 rounded-full">
-            {t.nextMeal.previewing} <span className="text-emerald-700 font-black">{selectedOption ? getOptionTag(selectedOption) : ''}</span>
-          </div>
-        </div>
-
-        {/* 4 Dynamic Progress Bars */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Energy / Calories */}
-          <div className="p-3.5 rounded-2xl bg-orange-50/60 border border-orange-200/70 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-orange-950 flex items-center gap-1">
-                <Flame className="w-3.5 h-3.5 text-orange-500" /> {t.home.energyBalanceTitle.split(' ')[0]}
-              </span>
-              <span className="font-bold text-orange-900">
-                {projectedAfter.calories >= 0
-                  ? `${projectedAfter.calories} ${t.nextMeal.calLeft}`
-                  : `+${Math.abs(projectedAfter.calories)} ${t.nextMeal.calOver}`}
-              </span>
-            </div>
-            <ProgressBar
-              current={consumedCalories + (selectedOption?.calories || 0)}
-              max={dailyBudget.calories}
-              size="sm"
-              autoStatusColor
-              showValues={false}
-            />
-            <span className="text-[10px] text-stone-500 block">
-              {t.nextMeal.calBudget} {dailyBudget.calories} {t.common.calories}
-            </span>
-          </div>
-
-          {/* Sodium */}
-          {trackedNutrients.includes('sodium_mg') && (
-          <div className="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/70 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-emerald-950">{t.home.sodiumTitle}</span>
-              <span className="font-bold text-emerald-900">
-                {projectedAfter.sodium >= 0
-                  ? `${projectedAfter.sodium} ${t.nextMeal.sodiumBuffer}`
-                  : `${Math.abs(projectedAfter.sodium)} ${t.nextMeal.sodiumOver}`}
-              </span>
-            </div>
-            <ProgressBar
-              current={consumedSodium + (selectedOption?.sodium_mg || 0)}
-              max={dailyBudget.sodium}
-              size="sm"
-              autoStatusColor
-              showValues={false}
-            />
-            <span className="text-[10px] text-emerald-700 font-semibold block">
-              {t.nextMeal.sodiumRxLimit} {dailyBudget.sodium} {t.common.mg}
-            </span>
-          </div>
-          )}
-
-          {/* Carbs */}
-          {trackedNutrients.includes('carbs_g') && (
-          <div className="p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200/70 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-amber-950">{t.home.carbsTitle}</span>
-              <span className="font-bold text-amber-900">
-                {projectedAfter.carbs >= 0
-                  ? `${projectedAfter.carbs} ${t.nextMeal.carbsLeft}`
-                  : `+${Math.abs(projectedAfter.carbs)} ${t.nextMeal.carbsOver}`}
-              </span>
-            </div>
-            <ProgressBar
-              current={consumedCarbs + (selectedOption?.carbs_g || 0)}
-              max={dailyBudget.carbs}
-              size="sm"
-              autoStatusColor
-              showValues={false}
-            />
-            <span className="text-[10px] text-stone-500 block">
-              {t.nextMeal.carbsCap} {dailyBudget.carbs} {t.common.grams}
-            </span>
-          </div>
-          )}
-
-          {/* Protein */}
-          {trackedNutrients.includes('protein_g') && (
-          <div className="p-3.5 rounded-2xl bg-sky-50/60 border border-sky-200/70 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-sky-950">{t.home.proteinTitle}</span>
-              <span className="font-bold text-sky-900">
-                {projectedAfter.protein <= 0
-                  ? t.nextMeal.proteinGoalHit
-                  : `${projectedAfter.protein} ${t.nextMeal.proteinToGo}`}
-              </span>
-            </div>
-            <ProgressBar
-              current={consumedProtein + (selectedOption?.protein_g || 0)}
-              max={dailyBudget.protein}
-              size="sm"
-              autoStatusColor={false}
-              color="softblue"
-              showValues={false}
-            />
-            <span className="text-[10px] text-stone-500 block">
-              {t.nextMeal.proteinGoal} {dailyBudget.protein} {t.common.grams}
-            </span>
-          </div>
-          )}
-
-          {/* Tracked optional nutrients: same card as sodium/carbs (limits) or protein (goals) */}
-          {extraNutrientRows.map((n) => (
-            <div key={n.def.key} className={`p-3.5 rounded-2xl border space-y-1.5 ${n.def.badgeClass}`}>
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold">{n.label}</span>
-                <span className="font-bold">
-                  {n.guide.kind === 'limit'
-                    ? n.remaining >= 0
-                      ? `${n.remaining} ${n.unit} ${t.nextMeal.amountLeft}`
-                      : `+${Math.abs(n.remaining)} ${n.unit} ${t.nextMeal.amountOver}`
-                    : n.remaining <= 0
-                      ? t.nextMeal.proteinGoalHit
-                      : `${n.remaining} ${n.unit} ${t.nextMeal.amountToGo}`}
+      {/* What is left today */}
+      <Card variant="white" className="p-5 space-y-4">
+        <h2 className="text-lg font-black text-stone-900">{t.nextMeal.leftTodayTitle}</h2>
+        <ul className="space-y-4">
+          {rows.map((row) => (
+            <li key={row.key} className="space-y-1.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="text-base font-bold text-stone-900">{row.label}</span>
+                <span className={`text-base font-bold ${row.isMax && row.left < 0 ? 'text-rose-700' : 'text-stone-700'}`}>
+                  {statusText(row)}
                 </span>
               </div>
               <ProgressBar
-                current={n.withMeal}
-                max={n.guide.amount}
-                size="sm"
-                autoStatusColor={n.guide.kind === 'limit'}
-                color="green"
+                current={row.eaten}
+                max={row.daily}
+                autoStatusColor={row.isMax}
+                color="mint"
+                size="md"
                 showValues={false}
               />
-              <span className="text-[10px] text-stone-500 block">
-                {n.guide.kind === 'limit' ? t.nextMeal.carbsCap : t.nextMeal.proteinGoal} {n.guide.amount} {n.unit}
-              </span>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
+        {unconfirmed.length > 0 && (
+          <p className="flex items-start gap-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-2xl p-3">
+            <Info className="w-5 h-5 shrink-0" />
+            {fill(t.nextMeal.includesUnconfirmed, { count: unconfirmed.length })}
+          </p>
+        )}
       </Card>
 
-      {/* 3 Option Cards */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg sm:text-xl font-black text-stone-900">
-            {t.nextMeal.recommendedTitle}
-          </h2>
-          <span className="text-xs text-stone-500">{t.nextMeal.tapToCompare}</span>
+      {/* Which meal, then the one big button */}
+      <section className="space-y-3">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-stone-100" role="group" aria-label={t.nextMeal.whichMeal}>
+          {MEALS.map((meal) => (
+            <button
+              key={meal}
+              type="button"
+              disabled={isAsking}
+              aria-pressed={mealType === meal}
+              onClick={() => {
+                setMealType(meal);
+                resetSuggestions();
+              }}
+              className={`min-h-[48px] rounded-xl text-base font-bold cursor-pointer ${
+                mealType === meal ? 'bg-white text-emerald-800 shadow-sm' : 'text-stone-600'
+              }`}
+            >
+              {t.camera.meals[meal]}
+            </button>
+          ))}
         </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {options.map((option) => {
-            const isSelected = option.id === selectedId;
-
-            return (
-              <div
-                key={option.id}
-                onClick={() => setSelectedId(option.id)}
-                className={`pal-card-interactive p-4 sm:p-5 flex flex-col justify-between cursor-pointer select-none relative ${
-                  isSelected
-                    ? 'border-emerald-500 ring-4 ring-emerald-100 bg-white'
-                    : 'border-stone-200/90 bg-stone-50/50 hover:bg-white'
-                }`}
-              >
-                {isSelected && (
-                  <div className="absolute -top-3 right-4 bg-emerald-500 text-white text-[11px] font-black uppercase tracking-wider px-3 py-0.5 rounded-full shadow-md flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> {t.nextMeal.selectedBadge}
-                  </div>
-                )}
-
-                <div>
-                  {/* Dish Photo */}
-                  <div className="relative w-full h-40 rounded-2xl overflow-hidden border border-stone-200 mb-3 bg-stone-100">
-                    <Image
-                      src={option.image_url}
-                      alt={option.title}
-                      fill
-                      className="object-cover"
-                      sizes="(max-width: 768px) 100vw, 33vw"
-                    />
-                    <div className="absolute bottom-2 left-2 bg-stone-900/80 backdrop-blur-xs text-white text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full flex items-center gap-1">
-                      <Clock className="w-3 h-3" /> {option.prep_time}
-                    </div>
-                  </div>
-
-                  {/* Tag badge */}
-                  <span className="inline-block text-[11px] font-extrabold uppercase tracking-wide text-emerald-800 bg-emerald-100/70 border border-emerald-200 px-2.5 py-0.5 rounded-full mb-2">
-                    {getOptionTag(option)}
-                  </span>
-
-                  <h3 className="text-base font-bold text-stone-900 leading-snug">
-                    {getOptionTitle(option)}
-                  </h3>
-
-                  <p className="text-xs text-stone-600 mt-2 line-clamp-2">
-                    {getOptionDescription(option)}
-                  </p>
-                </div>
-
-                {/* Macro summary pills */}
-                <div className="mt-4 pt-3 border-t border-stone-100">
-                  <div className="grid grid-cols-2 gap-2 text-xs font-semibold mb-3">
-                    {/* Only the nutrients this user tracks */}
-                    {getPresentNutrients(option, { language, context: 'report', includeZero: true, keys: trackedNutrients }).map((n) => (
-                      <div key={n.def.key} className={`p-1.5 rounded-lg border ${n.def.badgeClass}`}>
-                        {n.def.key === 'calories' ? `🔥 ${n.value} ${t.common.calories}` : `${n.label} ${n.value} ${n.unit}`}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <button
+          type="button"
+          disabled={isAsking}
+          onClick={handleSuggest}
+          className="w-full min-h-[60px] px-5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-lg font-black flex items-center justify-center gap-2 disabled:opacity-70 cursor-pointer"
+        >
+          {isAsking ? <RefreshCw className="w-6 h-6 animate-spin" /> : <Sparkles className="w-6 h-6" />}
+          {isAsking ? t.nextMeal.asking : dishes ? t.nextMeal.suggestOthers : t.nextMeal.suggestBtn}
+        </button>
+        <p className="text-sm text-stone-600">{t.nextMeal.privacyNote}</p>
+        {hasError && (
+          <p role="alert" className="p-3 rounded-2xl bg-rose-50 text-rose-800 text-base font-semibold">
+            {t.nextMeal.error}
+          </p>
+        )}
       </section>
 
-      {/* "Why this meal?" Explanation & CTA Section */}
-      {selectedOption && (
-        <Card
-          variant="mint"
-          className="p-5 sm:p-6 border-2 border-emerald-300 shadow-md relative overflow-hidden"
-        >
-          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-            <div className="flex items-start gap-4">
-              <div className="w-14 h-14 rounded-2xl bg-white border-2 border-emerald-200 flex items-center justify-center shrink-0 shadow-xs">
-                <Mascot expression="thinking" size="sm" />
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-emerald-800 bg-white/80 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                    {t.nextMeal.whyThisMeal}
-                  </span>
-                </div>
-                <h4 className="text-base sm:text-lg font-black text-emerald-950">
-                  {getOptionTitle(selectedOption)}
-                </h4>
-                <p className="text-xs sm:text-sm text-emerald-900/90 leading-relaxed max-w-2xl">
-                  {getOptionWhyThisMeal(selectedOption)}
-                </p>
-              </div>
-            </div>
+      {dishes && !isAsking && (
+        <section className="space-y-4" aria-live="polite">
+          <p className="flex items-start gap-2 text-base text-amber-950 bg-amber-50 border border-amber-200 rounded-2xl p-3">
+            <Info className="w-5 h-5 shrink-0 mt-0.5" />
+            {t.nextMeal.estimateNote}
+          </p>
+          {aiFailed && <p className="text-base font-semibold text-stone-700">{t.nextMeal.aiFailed}</p>}
+          {dishes.length === 0 && (
+            <Card variant="white" className="p-5 text-base text-stone-700">
+              {t.nextMeal.noDishes}
+            </Card>
+          )}
 
-            {/* CTA Button */}
-            <div className="w-full lg:w-auto shrink-0">
+          {dishes.map((dish) => (
+            <Card
+              key={dish.title}
+              variant="white"
+              className={`p-5 space-y-3 ${dish.source === 'favourite' ? 'border-2 border-rose-300' : ''}`}
+            >
+              <span
+                className={`inline-flex items-center gap-1.5 text-sm font-bold px-3 py-1 rounded-full border ${
+                  dish.source === 'favourite'
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : dish.source === 'ai'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-stone-50 text-stone-700 border-stone-200'
+                }`}
+              >
+                {dish.source === 'favourite' && <Heart className="w-4 h-4" />}
+                {sourceLabel[dish.source]}
+              </span>
+              <h3 className="text-xl font-black text-stone-900">{dish.title}</h3>
+              {dish.details && <p className="text-base text-stone-700">{dish.details}</p>}
+              <div className="flex flex-wrap gap-1.5">
+                {getPresentNutrients(
+                  { nutrients: dish.nutrients },
+                  { language, context: 'report', includeZero: true, keys: rows.map((r) => r.key) }
+                ).map((n) => (
+                  <span key={n.def.key} className={`px-2.5 py-1 rounded-lg border text-sm font-semibold ${n.def.badgeClass}`}>
+                    {n.label} ~{n.value} {n.unit}
+                  </span>
+                ))}
+              </div>
+              <p className="text-base text-stone-800">{reasonFor(dish)}</p>
               <button
                 type="button"
-                onClick={handleChooseMeal}
-                className="w-full lg:w-auto px-6 py-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm sm:text-base shadow-lg shadow-emerald-600/20 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                disabled={savingTitle !== null}
+                onClick={() => handleChoose(dish)}
+                className="w-full min-h-[52px] rounded-2xl border-2 border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-lg font-bold disabled:opacity-60 cursor-pointer"
               >
-                {t.nextMeal.chooseThisMeal} ({dateLabel}) <ArrowRight className="w-4 h-4" />
+                {savingTitle === dish.title ? t.common.loading : t.nextMeal.chooseThisMeal}
               </button>
-            </div>
-          </div>
-        </Card>
+            </Card>
+          ))}
+        </section>
       )}
 
-      {/* Confirmation Modal */}
-      <ResponsiveSheet
-        isOpen={isChosenModalOpen}
-        onClose={() => setIsChosenModalOpen(false)}
-        title={t.nextMeal.chosenModalTitle}
-      >
+      <ResponsiveSheet isOpen={savedTitle !== null} onClose={() => setSavedTitle(null)} title={t.nextMeal.savedTitle}>
         <div className="text-center py-2 space-y-4">
-          <div className="w-20 h-20 mx-auto rounded-3xl bg-emerald-50 border-2 border-emerald-200 flex items-center justify-center">
-            <Mascot expression="celebrating" size="md" />
+          <div className="flex justify-center">
+            <Mascot expression="happy" size="md" />
           </div>
-
-          <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-100/80 px-3 py-1 rounded-full border border-emerald-200">
-              {dateLabel}
-            </span>
-            <h3 className="text-xl font-black text-stone-900 mt-2">
-              {selectedOption ? getOptionTitle(selectedOption) : ''}
-            </h3>
-            <p className="text-xs sm:text-sm text-stone-600 max-w-sm mx-auto mt-1">
-              {t.nextMeal.chosenModalDesc}
-            </p>
-          </div>
-
-          <div className="pt-2 flex flex-col sm:flex-row gap-3">
-            <button
-              type="button"
-              onClick={() => setIsChosenModalOpen(false)}
-              className="flex-1 py-3 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-sm transition-colors cursor-pointer"
-            >
-              {t.nextMeal.keepBrowsingBtn}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsChosenModalOpen(false);
-                router.push('/?celebrate=true');
-              }}
-              className="flex-1 py-3 rounded-full bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors shadow-md cursor-pointer"
-            >
-              {t.nextMeal.viewDashboardBtn}
-            </button>
-          </div>
+          <p className="text-xl font-black text-stone-900 flex items-center justify-center gap-2">
+            <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0" /> {savedTitle}
+          </p>
+          <p className="text-base text-stone-700">{t.nextMeal.savedDesc}</p>
+          <button
+            type="button"
+            onClick={() => router.push('/?me=1')}
+            className="w-full min-h-[52px] rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-lg font-bold cursor-pointer"
+          >
+            {t.nextMeal.goHome}
+          </button>
         </div>
       </ResponsiveSheet>
     </div>

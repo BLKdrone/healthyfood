@@ -158,23 +158,16 @@ export interface Goal {
   tag: string;
 }
 
+/** A built-in dish, used when the AI can't suggest one. */
 export interface NextMealOption {
   id: string;
   title: string;
-  tag: string;
-  badge_color: 'mint' | 'peach' | 'butter' | 'softblue';
-  description: string;
-  image_url: string;
-  calories: number;
-  sodium_mg: number;
-  carbs_g: number;
-  protein_g: number;
-  fiber_g: number;
-  /** Optional nutrients (fat, sugar, ...) keyed as in lib/nutrition/nutrients.ts */
-  nutrients?: Record<string, number>;
-  why_this_meal: string;
-  prep_time: string;
-  highlights: string[];
+  title_th: string;
+  /** Portion and main ingredients */
+  details: string;
+  details_th: string;
+  /** Rough estimate for the whole portion, keyed as in lib/nutrition/nutrients.ts */
+  nutrients: Record<string, number>;
 }
 
 export interface RxSuggestion {
@@ -640,59 +633,62 @@ export const RX_SUGGESTIONS: RxSuggestion[] = [
   },
 ];
 
+// Rough estimates for one portion. Have a dietitian check these before real patients rely on them.
 export const NEXT_MEAL_OPTIONS: NextMealOption[] = [
   {
-    id: 'opt-low-sodium',
-    title: 'Steamed Lemon Cod with Roasted Zucchini & Quinoa',
-    tag: 'Low Sodium Recovery',
-    badge_color: 'mint',
-    description: 'Delicate Atlantic cod seasoned with fresh dill, cracked black pepper, and lemon zest on zucchini ribbons.',
-    image_url: 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?w=500&auto=format&fit=crop&q=80',
-    calories: 440,
-    sodium_mg: 210,
-    carbs_g: 24,
-    protein_g: 36,
-    fiber_g: 8,
-    nutrients: { fat_g: 20, saturated_fat_g: 3, sugar_g: 5, cholesterol_mg: 75, potassium_mg: 1000 },
-    why_this_meal:
-      'Because lunch included 580mg of sodium, this dinner provides 36g of restorative lean protein while staying under 220mg of sodium, safeguarding your 1,800mg daily doctor limit.',
-    prep_time: '20 mins',
-    highlights: ['Doctor Rx Match', 'Ultra-low sodium (<220mg)', 'Rich in EPA/DHA'],
+    id: 'steamed-fish',
+    title: 'Steamed fish with lime and rice',
+    title_th: 'ปลานึ่งมะนาวกับข้าวสวย',
+    details: '1 small fish fillet, 1 scoop of rice, half the usual sauce · white fish, lime, garlic, chili, fish sauce, rice',
+    details_th: 'ปลาชิ้นเล็ก 1 ชิ้น ข้าว 1 ทัพพี น้ำราดครึ่งหนึ่ง · ปลาเนื้อขาว มะนาว กระเทียม พริก น้ำปลา ข้าว',
+    nutrients: { calories: 260, protein_g: 25, carbs_g: 28, sodium_mg: 520, fat_g: 5, saturated_fat_g: 1, sugar_g: 3, fiber_g: 1, cholesterol_mg: 60, potassium_mg: 480 },
   },
   {
-    id: 'opt-high-protein',
-    title: 'Herb-Crusted Chicken Breast with Sautéed Broccolini',
-    tag: 'High Protein Boost',
-    badge_color: 'peach',
-    description: 'Juicy skillet chicken breast with rosemary, olive oil drizzle, and tender blistered broccolini.',
-    image_url: 'https://images.unsplash.com/photo-1532550907401-a500c9a57435?w=500&auto=format&fit=crop&q=80',
-    calories: 460,
-    sodium_mg: 340,
-    carbs_g: 16,
-    protein_g: 44,
-    fiber_g: 6,
-    nutrients: { fat_g: 24, saturated_fat_g: 5, sugar_g: 4, cholesterol_mg: 125, potassium_mg: 900 },
-    why_this_meal:
-      'Leaves 14g of carbs unspent while pumping 44g of clean protein, closing your daily protein gap without triggering any late-evening blood glucose spikes.',
-    prep_time: '25 mins',
-    highlights: ['44g Pure Protein', 'Low Carbohydrate (<20g)', 'Long-lasting Satiety'],
+    id: 'clear-soup',
+    title: 'Clear soup with egg tofu and minced pork',
+    title_th: 'แกงจืดเต้าหู้ไข่หมูสับ',
+    details: '1 bowl with light seasoning, 1 scoop of rice · egg tofu, minced pork, cabbage, spring onion, soy sauce, rice',
+    details_th: '1 ถ้วย ปรุงรสอ่อน ข้าว 1 ทัพพี · เต้าหู้ไข่ หมูสับ ผักกาดขาว ต้นหอม ซีอิ๊วขาว ข้าว',
+    nutrients: { calories: 290, protein_g: 18, carbs_g: 28, sodium_mg: 600, fat_g: 11, saturated_fat_g: 4, sugar_g: 3, fiber_g: 2, cholesterol_mg: 150, potassium_mg: 420 },
   },
   {
-    id: 'opt-high-fiber',
-    title: 'Warm Spiced Chickpea & Cauliflower Rainbow Bowl',
-    tag: 'High Fiber Balance',
-    badge_color: 'butter',
-    description: 'Turmeric-roasted cauliflower florets, spiced chickpeas, baby spinach, and sesame lemon tahini sauce.',
-    image_url: 'https://images.unsplash.com/photo-1543339308-43e59d6b73a6?w=500&auto=format&fit=crop&q=80',
-    calories: 470,
-    sodium_mg: 290,
-    carbs_g: 32,
-    protein_g: 19,
-    fiber_g: 13,
-    nutrients: { fat_g: 24, saturated_fat_g: 3, sugar_g: 9, cholesterol_mg: 0, potassium_mg: 950 },
-    why_this_meal:
-      'Packed with 13g of prebiotic soluble fiber that supports gut microbiome diversity and ensures deep, uninterrupted overnight recovery.',
-    prep_time: '15 mins',
-    highlights: ['13g Prebiotic Fiber', '100% Plant-powered', 'Natural anti-inflammatory'],
+    id: 'chicken-porridge',
+    title: 'Rice porridge with chicken',
+    title_th: 'โจ๊กไก่',
+    details: '1 small bowl, no extra sauce · rice, chicken, ginger, spring onion, soy sauce',
+    details_th: '1 ถ้วยเล็ก ไม่เติมเครื่องปรุง · ข้าว ไก่ ขิง ต้นหอม ซีอิ๊วขาว',
+    nutrients: { calories: 220, protein_g: 15, carbs_g: 30, sodium_mg: 450, fat_g: 4, saturated_fat_g: 1, sugar_g: 1, fiber_g: 1, cholesterol_mg: 40, potassium_mg: 220 },
+  },
+  {
+    id: 'stir-fried-veg',
+    title: 'Stir-fried mixed vegetables with chicken',
+    title_th: 'ผัดผักรวมใส่ไก่',
+    details: '1 plate with little oil and sauce, 1 scoop of rice · chicken, broccoli, carrot, cabbage, garlic, oyster sauce, rice',
+    details_th: '1 จาน น้ำมันและซอสน้อย ข้าว 1 ทัพพี · ไก่ บรอกโคลี แครอท กะหล่ำปลี กระเทียม ซอสหอยนางรม ข้าว',
+    nutrients: { calories: 300, protein_g: 22, carbs_g: 34, sodium_mg: 480, fat_g: 8, saturated_fat_g: 1, sugar_g: 6, fiber_g: 4, cholesterol_mg: 50, potassium_mg: 520 },
+  },
+  {
+    id: 'boiled-eggs',
+    title: 'Boiled eggs with steamed vegetables and rice',
+    title_th: 'ไข่ต้มกับผักนึ่งและข้าวสวย',
+    details: '2 eggs, 1 plate of vegetables, 1 scoop of rice, no dip · eggs, pumpkin, cabbage, rice',
+    details_th: 'ไข่ 2 ฟอง ผัก 1 จาน ข้าว 1 ทัพพี ไม่ใส่น้ำพริก · ไข่ ฟักทอง กะหล่ำปลี ข้าว',
+    nutrients: { calories: 290, protein_g: 16, carbs_g: 34, sodium_mg: 160, fat_g: 10, saturated_fat_g: 3, sugar_g: 6, fiber_g: 4, cholesterol_mg: 372, potassium_mg: 520 },
+  },
+  {
+    id: 'grilled-chicken',
+    title: 'Grilled chicken breast with cucumber and rice',
+    title_th: 'อกไก่ย่างกับแตงกวาและข้าวสวย',
+    details: '1 small piece without skin, 1 scoop of rice, no dipping sauce · chicken, garlic, pepper, cucumber, rice',
+    details_th: 'ไก่ชิ้นเล็กไม่ติดหนัง 1 ชิ้น ข้าว 1 ทัพพี ไม่จิ้มน้ำจิ้ม · ไก่ กระเทียม พริกไทย แตงกวา ข้าว',
+    nutrients: { calories: 260, protein_g: 28, carbs_g: 26, sodium_mg: 220, fat_g: 4, saturated_fat_g: 1, sugar_g: 1, fiber_g: 1, cholesterol_mg: 70, potassium_mg: 420 },
+  },
+  {
+    id: 'plain-fish-light',
+    title: 'Plain steamed fish with boiled vegetables',
+    title_th: 'ปลานึ่งกับผักต้ม ไม่ปรุงรส',
+    details: '1 small fish fillet, 1 plate of vegetables, half a scoop of rice, no sauce · white fish, cabbage, gourd, rice',
+    details_th: 'ปลาชิ้นเล็ก 1 ชิ้น ผัก 1 จาน ข้าวครึ่งทัพพี ไม่ใส่น้ำจิ้ม · ปลาเนื้อขาว กะหล่ำปลี บวบ ข้าว',
+    nutrients: { calories: 180, protein_g: 21, carbs_g: 18, sodium_mg: 110, fat_g: 3, saturated_fat_g: 1, sugar_g: 3, fiber_g: 2, cholesterol_mg: 45, potassium_mg: 450 },
   },
 ];
