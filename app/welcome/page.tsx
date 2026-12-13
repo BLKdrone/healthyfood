@@ -62,7 +62,7 @@ export default function WelcomePage() {
     } else if (plan === 'subscription') {
       setIsRequested(true);
     } else {
-      router.replace('/camera');
+      router.replace('/');
     }
   };
 
@@ -78,7 +78,7 @@ export default function WelcomePage() {
         </div>
         <h1 className="text-2xl font-black text-stone-900">{t.welcome.requestedTitle}</h1>
         <p className="text-base text-stone-700">{t.welcome.requestedDesc}</p>
-        <button type="button" onClick={() => router.replace('/camera')} className={`w-full ${primaryButton}`}>
+        <button type="button" onClick={() => router.replace('/')} className={`w-full ${primaryButton}`}>
           {t.welcome.start}
         </button>
       </Card>

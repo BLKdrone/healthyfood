@@ -24,7 +24,7 @@ function toFailure(error: { code?: string; message: string }): AuthResult {
   return { status: 'error', error: ERROR_TEXT[error.code ?? ''] ?? 'generic' };
 }
 
-/** `next` is the page that asked for login. Only /camera is accepted, so a link can't send people elsewhere. */
+/** `next` is the page that asked for login. Only /home is accepted, so a link can't send people elsewhere. */
 export async function login(formData: FormData, next: string | null): Promise<AuthResult> {
   const supabase = await createClient();
   if (!supabase) return { status: 'error', error: 'generic' };
@@ -38,8 +38,8 @@ export async function login(formData: FormData, next: string | null): Promise<Au
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', data.user.id).maybeSingle();
   revalidatePath('/');
   if (profile?.role === 'doctor') return { status: 'signed_in', path: '/doctor' };
-  // Home and camera send new patients on to setup
-  return { status: 'signed_in', path: next === '/camera' ? '/camera' : '/' };
+  // Camera is the landing page; /home sends new patients on to setup
+  return { status: 'signed_in', path: next === '/home' ? '/home' : '/' };
 }
 
 export async function signup(formData: FormData): Promise<AuthResult> {

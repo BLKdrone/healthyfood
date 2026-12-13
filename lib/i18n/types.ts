@@ -176,6 +176,21 @@ export interface TranslationDictionary {
     };
     mealIdeasTitle: string;
     mealIdeasSubtitle: string;
+    journey: {
+      title: string;
+      subtitle: string;
+      youAreHere: string;
+      completed: string;
+      locked: string;
+      xpToNext: string;
+      maxReached: string;
+      howToEarn: string;
+      stepLabel: string;
+      stages: {
+        title: string;
+        desc: string;
+      }[];
+    };
   };
   nextMeal: {
     title: string;

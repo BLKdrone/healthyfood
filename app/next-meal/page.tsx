@@ -422,7 +422,7 @@ export default function NextMealPage() {
           <p className="text-base text-stone-700">{t.nextMeal.savedDesc}</p>
           <button
             type="button"
-            onClick={() => router.push('/?me=1')}
+            onClick={() => router.push('/home?me=1')}
             className="w-full min-h-[52px] rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-lg font-bold cursor-pointer"
           >
             {t.nextMeal.goHome}

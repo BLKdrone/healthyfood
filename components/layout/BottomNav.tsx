@@ -39,7 +39,7 @@ export function BottomNav() {
     // Doctors start on their patient list instead of Home
     profile?.role === 'doctor'
       ? { label: t.doctorPortal.navPatients, href: '/doctor', icon: Stethoscope, isProfile: false }
-      : { label: t.nav.home.split(' ')[0] || 'Home', href: '/', icon: Home, isProfile: false },
+      : { label: t.nav.home.split(' ')[0] || 'Home', href: '/home', icon: Home, isProfile: false },
     // The food plan is for patients only
     ...(profile?.role === 'doctor'
       ? []
@@ -88,10 +88,10 @@ export function BottomNav() {
 
         {/* Camera item: looks like the other items (flat icon + label) */}
         {(() => {
-          const isActive = pathname === '/camera';
+          const isActive = pathname === '/' || pathname === '/camera';
           return (
             <Link
-              href="/camera"
+              href="/"
               aria-label="Magic Plate Camera"
               className={`flex-1 flex flex-col items-center justify-center min-h-[48px] py-1 transition-colors select-none ${
                 isActive ? 'text-emerald-600 font-bold' : 'text-stone-500 hover:text-stone-800'

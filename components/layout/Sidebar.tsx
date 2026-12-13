@@ -53,15 +53,15 @@ export function Sidebar() {
   }, [pathname]);
 
   const navLinks: { label: string; href: string; icon: LucideIcon; badge?: string; badgeAlert?: boolean }[] = [
-    // Doctors start on their patient list; their own meals stay reachable via "/?me=1"
+    // Doctors start on their patient list; their own meals stay reachable via "/home?me=1"
     profile?.role === 'doctor'
       ? { label: t.doctorPortal.navPatients, href: '/doctor', icon: Stethoscope, badge: undefined }
-      : { label: t.nav.home, href: '/', icon: Home, badge: t.common.today },
+      : { label: t.nav.home, href: '/home', icon: Home, badge: t.common.today },
     // The food plan is for patients only
     ...(profile?.role === 'doctor'
       ? []
       : [{ label: t.nav.rx, href: '/prescription', icon: Pill, badge: t.nav.goals }]),
-    { label: t.nav.camera, href: '/camera', icon: Camera, badge: t.nav.scan },
+    { label: t.nav.camera, href: '/', icon: Camera, badge: t.nav.scan },
     { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, badge: t.nav.smart },
     ...(hasDoctorChat
       ? [
@@ -104,7 +104,10 @@ export function Sidebar() {
         {/* Navigation Menu */}
         <nav className="space-y-1.5">
           {navLinks.map((link) => {
-            const isActive = pathname === link.href || (link.href === '/doctor' && pathname.startsWith('/doctor/'));
+            const isActive =
+              pathname === link.href ||
+              (link.href === '/' && pathname === '/camera') ||
+              (link.href === '/doctor' && pathname.startsWith('/doctor/'));
             const Icon = link.icon;
 
             return (

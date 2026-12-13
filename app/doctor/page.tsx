@@ -87,7 +87,7 @@ export default function DoctorPatientsPage() {
         </div>
         {/* Doctors can still track their own meals; ?me=1 stops the home page sending them back here */}
         <Link
-          href="/?me=1"
+          href="/home?me=1"
           className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-full"
         >
           {t.summary.myOwnMeals} <ChevronRight className="w-3.5 h-3.5" />

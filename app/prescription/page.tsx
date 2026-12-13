@@ -9,7 +9,9 @@ import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { DataLayer } from '@/lib/data-layer';
-import type { Goal, RxSuggestion } from '@/lib/mock-data';
+import type { Goal, Profile, RxSuggestion } from '@/lib/mock-data';
+import { TrackedNutrientsCard } from '@/components/nutrition/TrackedNutrientsCard';
+import { DuolingoTimeline } from '@/components/journey/DuolingoTimeline';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import {
   TRACKED_NUTRIENTS,
@@ -33,6 +35,8 @@ const DISH_TITLES_TH: Record<string, string> = {
 };
 
 interface PlanData {
+  profile: Profile;
+  currentStreak: number;
   isSubscription: boolean;
   trackedKeys: string[];
   limits: Record<string, NutrientLimit>;
@@ -68,7 +72,10 @@ export default function PrescriptionPage() {
       const note = chat ? await DataLayer.getChatPin(chat.myId, chat.doctorId) : '';
       if (cancelled) return;
       setGoals(savedGoals);
+      const streakInfo = DataLayer.calculateStreak(meals, profile);
       setPlan({
+        profile,
+        currentStreak: streakInfo.currentStreak,
         isSubscription: profile.plan === 'subscription',
         trackedKeys: normalizeTrackedKeys(profile.tracked_nutrients),
         limits,
@@ -86,6 +93,21 @@ export default function PrescriptionPage() {
 
   const handleToggleGoal = async (id: string) => {
     setGoals(await DataLayer.toggleGoal(id));
+  };
+
+  const handleToggleNutrient = async (key: string) => {
+    if (!plan || key === 'calories') return;
+    const next = plan.trackedKeys.includes(key)
+      ? plan.trackedKeys.filter((k) => k !== key)
+      : [...plan.trackedKeys, key];
+    const normalized = normalizeTrackedKeys(next);
+    setPlan((prev) => (prev ? { ...prev, trackedKeys: normalized } : prev));
+    const updated = await DataLayer.updateProfile({ tracked_nutrients: normalized });
+    setPlan((prev) =>
+      prev
+        ? { ...prev, profile: updated, trackedKeys: normalizeTrackedKeys(updated.tracked_nutrients) }
+        : prev
+    );
   };
 
   if (!plan) {
@@ -208,6 +230,10 @@ export default function PrescriptionPage() {
       {/* Today's amounts, each marked with who set it */}
       <section className="space-y-3">
         <h2 className="text-lg sm:text-xl font-black text-stone-900">{t.prescription.targetsTitle}</h2>
+        <TrackedNutrientsCard
+          trackedKeys={plan.trackedKeys}
+          onToggle={handleToggleNutrient}
+        />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {targets.map((target) => (
             <Card key={target.key} variant="white" className="p-4 space-y-2">
@@ -245,7 +271,10 @@ export default function PrescriptionPage() {
         </div>
       </section>
 
-      {goals.length > 0 && (
+      {/* Duolingo-style healthy journey timeline */}
+      <DuolingoTimeline profile={plan.profile} currentStreak={plan.currentStreak} />
+
+      {/* {goals.length > 0 && (
         <section className="space-y-3">
           <div>
             <h2 className="text-lg sm:text-xl font-black text-stone-900">{t.prescription.goalsTitle}</h2>
@@ -265,9 +294,9 @@ export default function PrescriptionPage() {
             ))}
           </div>
         </section>
-      )}
+      )} */}
 
-      <section className="space-y-3">
+      {/* <section className="space-y-3">
         <div>
           <h2 className="text-lg sm:text-xl font-black text-stone-900">{t.prescription.tipsTitle}</h2>
           <p className="text-sm text-stone-600">{t.prescription.tipsSubtitle}</p>
@@ -285,7 +314,7 @@ export default function PrescriptionPage() {
             ))}
           </ul>
         </Card>
-      </section>
+      </section> */}
 
       {/* <section className="space-y-3">
         <div>

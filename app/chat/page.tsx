@@ -58,7 +58,7 @@ export default function PatientChatPage() {
       otherName={chat.doctorName || t.chat.yourDoctor}
       otherAvatar={{ kind: 'doctor' }}
       emptyText={t.chat.emptyPatient}
-      backHref="/"
+      backHref="/home"
       canEditPin={false}
       menuLinks={[{ label: t.chat.menuMyDoctor, href: '/login#my-doctor', icon: Stethoscope }]}
     />

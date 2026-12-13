@@ -212,7 +212,7 @@ export function StreakModal({
         <div className="pt-1 space-y-2">
           {!isLoggedToday ? (
             <Link
-              href="/camera"
+              href="/"
               onClick={onClose}
               className="w-full py-3.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
             >
