@@ -22,7 +22,6 @@ import {
 import { MealScanViewer, mealHasAiScan, useMealImageUrl } from '@/components/meal/MealScanViewer';
 import { fireConfetti } from '@/components/effects/Confetti';
 import { DataLayer } from '@/lib/data-layer';
-import { simulate30MinReminder } from '@/lib/notifications';
 import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { extractNutrientMap, getPresentNutrients, scaleNutrientMap, sumNutrientMaps } from '@/lib/nutrition/nutrients';
 import { useTrackedNutrients } from '@/lib/nutrition/useTrackedNutrients';
@@ -190,19 +189,6 @@ export function PortionCard({
 
           {!readOnly && (
           <div className="flex items-center gap-2">
-            {/* Quick Testing Simulation Pill */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                simulate30MinReminder(meal.id, meal.title);
-              }}
-              title="Test notification trigger immediately"
-              className="text-[10px] font-bold text-amber-800 bg-white/80 hover:bg-white border border-amber-300/80 px-2 py-0.5 rounded-md transition-colors cursor-pointer"
-            >
-              {t.portionCard.simulateReminder}
-            </button>
-
             <button
               type="button"
               onClick={(e) => {
@@ -248,7 +234,7 @@ export function PortionCard({
             </div>
           )}
           {/* Meal Type Pill */}
-          <span className="absolute bottom-2 left-2 bg-stone-900/80 backdrop-blur-xs text-white text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full">
+          <span className="absolute bottom-2 left-2 bg-stone-900/80 backdrop-blur-xs text-white text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full">
             {t.camera.meals[meal.meal_type] || meal.meal_type}
           </span>
           {/* Re-open the saved AI scan of this plate */}
@@ -259,7 +245,7 @@ export function PortionCard({
                 e.stopPropagation();
                 setIsScanOpen(true);
               }}
-              className="absolute top-2 right-2 inline-flex items-center gap-1 bg-white/90 hover:bg-white text-stone-900 text-[11px] font-bold px-2 py-1 rounded-full border border-stone-200 shadow-sm transition-colors cursor-pointer"
+              className="absolute top-2 right-2 inline-flex items-center gap-1 bg-white/90 hover:bg-white text-stone-900 text-xs font-bold px-2 py-1 rounded-full border border-stone-200 shadow-sm transition-colors cursor-pointer"
             >
               <ScanSearch className="w-3.5 h-3.5 text-emerald-600" />
               {t.portionCard.viewAiScan}
@@ -274,11 +260,11 @@ export function PortionCard({
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-stone-500">{meal.time_label}</span>
                 {isPending ? (
-                  <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-200">
+                  <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-200">
                     {t.portionCard.estimatedTag}
                   </span>
                 ) : (
-                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-0.5">
+                  <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-0.5">
                     <CheckCircle className="w-2.5 h-2.5" /> {t.portionCard.intakeStatusConfirmed}
                   </span>
                 )}
@@ -348,7 +334,7 @@ export function PortionCard({
               </span>
             ))}
             {meal.components && meal.components.length > 0 && (
-              <span className="text-[11px] font-bold text-stone-500 ml-0.5">
+              <span className="text-xs font-bold text-stone-500 ml-0.5">
                 ({meal.components.length})
               </span>
             )}
@@ -361,7 +347,7 @@ export function PortionCard({
                   e.stopPropagation();
                   setIsTrackerOpen(!isTrackerOpen);
                 }}
-                className="text-[11px] font-bold text-stone-500 hover:text-stone-800 hover:bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200 transition-colors ml-auto cursor-pointer"
+                className="text-xs font-bold text-stone-500 hover:text-stone-800 hover:bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200 transition-colors ml-auto cursor-pointer"
               >
                 {isTrackerOpen ? (language === 'th' ? 'ปิดเครื่องมือ' : 'Close Tracker') : (language === 'th' ? 'แก้ไขการทาน ✏️' : 'Edit Intake ✏️')}
               </button>
@@ -376,7 +362,7 @@ export function PortionCard({
           {meal.components.map((c) => (
             <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
               <span className="font-bold text-stone-800 truncate">{c.name}</span>
-              <span className="flex items-center gap-1.5 shrink-0 text-[11px] font-bold">
+              <span className="flex items-center gap-1.5 shrink-0 text-xs font-bold">
                 <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
                   {t.portionCard.recShort} {c.recommendedIntakePercent ?? 100}%
                 </span>
@@ -402,7 +388,7 @@ export function PortionCard({
                 <Utensils className="w-3.5 h-3.5 text-emerald-600" />
                 <span>{language === 'th' ? 'บันทึกการทานจริง' : 'Actual Intake Tracker'}</span>
               </div>
-              <p className="text-[11px] text-stone-500 mt-0.5">
+              <p className="text-xs text-stone-500 mt-0.5">
                 {language === 'th' ? 'บันทึกเปอร์เซ็นต์ของอาหารที่ทานจริงเทียบกับที่กล้องตรวจพบ' : 'Record the percentage actually eaten relative to what was originally detected.'}
               </p>
             </div>
@@ -412,7 +398,7 @@ export function PortionCard({
               <button
                 type="button"
                 onClick={handleSetRecommended}
-                className="text-[11px] font-bold text-emerald-800 bg-emerald-100/80 hover:bg-emerald-200/90 border border-emerald-300 px-2.5 py-1 rounded-xl transition-all cursor-pointer shadow-2xs"
+                className="text-xs font-bold text-emerald-800 bg-emerald-100/80 hover:bg-emerald-200/90 border border-emerald-300 px-2.5 py-1 rounded-xl transition-all cursor-pointer shadow-2xs"
                 title="Sets each slider to the portion recommended by Magic Plate"
               >
                 {language === 'th' ? '✨ ทานตามคำแนะนำ' : '✨ Ate recommended amount'}
@@ -420,7 +406,7 @@ export function PortionCard({
               <button
                 type="button"
                 onClick={handleSetFullDish}
-                className="text-[11px] font-bold text-stone-700 bg-white hover:bg-stone-100 border border-stone-300 px-2.5 py-1 rounded-xl transition-all cursor-pointer shadow-2xs"
+                className="text-xs font-bold text-stone-700 bg-white hover:bg-stone-100 border border-stone-300 px-2.5 py-1 rounded-xl transition-all cursor-pointer shadow-2xs"
                 title="Sets all sliders to 100%"
               >
                 {language === 'th' ? '🍽️ ทานหมดจาน' : '🍽️ Ate full dish'}
@@ -446,13 +432,13 @@ export function PortionCard({
                       <div className="flex items-center gap-1.5">
                         <span>{categoryEmoji}</span>
                         <span className="font-extrabold text-stone-900">{comp.name}</span>
-                        <span className="text-[10px] text-stone-400">
+                        <span className="text-xs text-stone-400">
                           ({t.portionCard.originalDetected} {comp.detectedRatio}%)
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                        <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
                           {t.portionCard.recShort} {recPercent}%
                         </span>
                         <span className="text-xs font-black text-stone-900 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200 min-w-12 text-center">
@@ -469,7 +455,7 @@ export function PortionCard({
                       ).map((n) => (
                         <span
                           key={n.def.key}
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${n.def.badgeClass}`}
+                          className={`text-xs font-bold px-2 py-0.5 rounded-md border ${n.def.badgeClass}`}
                         >
                           {n.label} {n.value}{n.unit}
                         </span>
@@ -478,7 +464,7 @@ export function PortionCard({
 
                     {/* Adjustable Slider initialized at recommended % */}
                     <div className="flex items-center gap-2 pt-0.5">
-                      <span className="text-[10px] text-stone-400 font-bold">0%</span>
+                      <span className="text-xs text-stone-400 font-bold">0%</span>
                       <input
                         type="range"
                         min="0"
@@ -494,10 +480,10 @@ export function PortionCard({
                         className="w-full accent-emerald-600 cursor-pointer h-2 bg-stone-200 rounded-lg"
                         aria-label={`Adjust eaten percentage for ${comp.name}`}
                       />
-                      <span className="text-[10px] text-stone-400 font-bold">100%</span>
+                      <span className="text-xs text-stone-400 font-bold">100%</span>
                     </div>
 
-                    <div className="flex items-center justify-between text-[10px] text-stone-500">
+                    <div className="flex items-center justify-between text-xs text-stone-500">
                       <span>
                         {t.portionCard.consumedLabel} ~{Math.round((extractNutrientMap(comp).calories ?? comp.calories) * (currentVal / 100))} kcal ({t.portionCard.ofTotal} {comp.calories} kcal)
                       </span>
@@ -538,7 +524,7 @@ export function PortionCard({
           {/* Live Actual Calculation Summary & Confirm Button */}
           <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
-              <span className="text-[10px] uppercase font-black text-emerald-800 tracking-wider">
+              <span className="text-xs uppercase font-black text-emerald-800 tracking-wider">
                 {t.portionCard.calculatedActualIntake}
               </span>
               <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs font-bold text-stone-800">
@@ -550,7 +536,7 @@ export function PortionCard({
                 }).map((n) => (
                   <span
                     key={n.def.key}
-                    className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${n.def.badgeClass}`}
+                    className={`px-2 py-0.5 rounded-md border text-xs font-bold ${n.def.badgeClass}`}
                   >
                     {n.def.key === 'calories'
                       ? `${n.value} ${n.unit}`
@@ -558,7 +544,7 @@ export function PortionCard({
                   </span>
                 ))}
               </div>
-              <span className="text-[10px] text-stone-500 block mt-1">
+              <span className="text-xs text-stone-500 block mt-1">
                 {t.portionCard.originallyDetected} {meal.estimated_calories || meal.calories} kcal
               </span>
             </div>

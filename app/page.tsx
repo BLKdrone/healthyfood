@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, Suspense } from 'react';
 import Image from 'next/image';
+import { CAMERA_BUSY_EVENT } from '@/components/meal/IntakePopup';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card } from '@/components/ui/Card';
@@ -55,24 +56,6 @@ function getDefaultMealType(): Meal['meal_type'] {
   if (hour >= 16 && hour < 18) return 'snack';
   return 'dinner';
 }
-
-const SAMPLE_DISHES = [
-  {
-    name: 'Grilled Salmon & Veggie Plate',
-    url: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=700&auto=format&fit=crop&q=80',
-    type: 'lunch' as const,
-  },
-  {
-    name: 'Avocado Egg Toast Bowl',
-    url: 'https://images.unsplash.com/photo-1525351484163-7529414344d8?w=700&auto=format&fit=crop&q=80',
-    type: 'breakfast' as const,
-  },
-  {
-    name: 'Warm Chickpea Harvest Salad',
-    url: 'https://images.unsplash.com/photo-1543339308-43e59d6b73a6?w=700&auto=format&fit=crop&q=80',
-    type: 'dinner' as const,
-  },
-];
 
 const SCANNER_ASPECT_RATIO = 9 / 16;
 
@@ -333,8 +316,8 @@ function CameraContent() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
 
-  // Fallback image source (file upload or sample preset)
-  const [selectedImage, setSelectedImage] = useState<string | null>(SAMPLE_DISHES[0].url);
+  // The photo to scan (taken or uploaded); null until the user adds one
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisResult, setAnalysisResult] = useState<MealAnalysisResult | null>(null);
   const [verifiedZones, setVerifiedZones] = useState<PlateZone[]>([]);
@@ -835,6 +818,15 @@ function CameraContent() {
     setIsCameraActive(false);
   }, []);
 
+  // Keeps the "How much did you eat?" popup away while someone is taking, checking or saving a photo
+  const isBusy = isCameraActive || selectedImage !== null || isAnalyzing || isSaving;
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent(CAMERA_BUSY_EVENT, { detail: isBusy }));
+    return () => {
+      window.dispatchEvent(new CustomEvent(CAMERA_BUSY_EVENT, { detail: false }));
+    };
+  }, [isBusy]);
+
   // Cleanup stream on unmount only
   useEffect(() => {
     return () => {
@@ -1024,7 +1016,7 @@ function CameraContent() {
     setIsSaving(true); // Disable button immediately while uploading
     setSaveFailed(false);
 
-    let finalImageUrl = selectedImage || SAMPLE_DISHES[0].url;
+    let finalImageUrl = selectedImage || '';
 
     // If it's a local object URL or data URL, upload it to Supabase first
     if (uploadedPhotoRef.current?.source === finalImageUrl) {
@@ -1125,7 +1117,7 @@ function CameraContent() {
       <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/60 bg-white/15 text-white backdrop-blur-md active:scale-90 transition-transform">
         <Upload className="w-5 h-5" />
       </span>
-      <span className="text-[11px] font-bold text-white">{language === 'th' ? 'อัปโหลด' : 'Upload'}</span>
+      <span className="text-xs font-bold text-white">{language === 'th' ? 'อัปโหลด' : 'Upload'}</span>
       <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
     </label>
   );
@@ -1177,7 +1169,7 @@ function CameraContent() {
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-stone-900 text-stone-300">
                   <CameraIcon className="w-12 h-12 text-stone-500 mb-3" />
-                  <p className="text-xs">{language === 'th' ? 'ไม่สามารถเชื่อมต่อกล้องได้ หรือกล้องหยุดทำงาน' : 'Camera feed unavailable or stopped.'}</p>
+                  <p className="text-base font-bold text-white">{t.camera.emptyHint}</p>
                 </div>
               )}
 
@@ -1186,10 +1178,10 @@ function CameraContent() {
 
               {/* Circular Plate Targeting Reticle */}
               <div
-                className={`absolute left-1/2 top-1/2 aspect-square w-[78%] -translate-x-1/2 -translate-y-1/2 border-4 border-dashed rounded-full pointer-events-none flex items-center justify-center transition-opacity ${analysisResult ? 'opacity-0' : 'border-white/50'
+                className={`absolute left-1/2 top-1/2 aspect-square w-[78%] -translate-x-1/2 -translate-y-1/2 border-4 border-dashed rounded-full pointer-events-none flex items-center justify-center transition-opacity ${analysisResult || (!isCameraActive && !selectedImage) ? 'opacity-0' : 'border-white/50'
                   }`}
               >
-                <span className="text-[11px] font-bold text-white/80 bg-stone-900/60 backdrop-blur-xs px-3 py-1 rounded-full uppercase tracking-wider">
+                <span className="text-xs font-bold text-white/80 bg-stone-900/60 backdrop-blur-xs px-3 py-1 rounded-full uppercase tracking-wider">
                   {language === 'th' ? 'จัดจานอาหารให้อยู่ในกรอบ' : 'Align Plate Here'}
                 </span>
               </div>
@@ -1270,13 +1262,15 @@ function CameraContent() {
             <div ref={topToolbarRef} className="relative z-30 p-3 sm:pt-10 flex flex-col gap-2 text-white">
               {/* Row 1: status, date, camera on/off */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold bg-stone-900/70 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/20 whitespace-nowrap">
-                  {isCameraActive ? t.camera.liveLens : isCaptured ? t.camera.yourPhoto : t.camera.plateMockup}
-                </span>
+                {(isCameraActive || selectedImage) && (
+                  <span className="text-xs font-bold bg-stone-900/70 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/20 whitespace-nowrap">
+                    {isCameraActive ? t.camera.liveLens : t.camera.yourPhoto}
+                  </span>
+                )}
 
                 <div
                   suppressHydrationWarning
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-stone-900/80 backdrop-blur-md border border-white/20 text-white text-[11px] font-bold shadow-md whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-stone-900/80 backdrop-blur-md border border-white/20 text-white text-xs font-bold shadow-md whitespace-nowrap"
                 >
                   <CalendarIcon className="w-3 h-3 text-emerald-400" />
                   <span suppressHydrationWarning>{dateBadgeLabel}</span>
@@ -1295,7 +1289,7 @@ function CameraContent() {
                   <button
                     type="button"
                     onClick={startCamera}
-                    className="flex items-center gap-1 text-[11px] font-bold bg-emerald-500 hover:bg-emerald-600 px-2.5 py-1 rounded-full text-white shadow-md transition-colors cursor-pointer whitespace-nowrap"
+                    className="flex items-center gap-1 text-xs font-bold bg-emerald-500 hover:bg-emerald-600 px-2.5 py-1 rounded-full text-white shadow-md transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <CameraIcon className="w-3.5 h-3.5" /> {t.camera.startCamera}
                   </button>
@@ -1311,7 +1305,7 @@ function CameraContent() {
                       key={type.id}
                       type="button"
                       onClick={() => setMealType(type.id)}
-                      className={`flex-1 min-w-0 flex items-center justify-center gap-1 py-1.5 px-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                      className={`flex-1 min-w-0 flex items-center justify-center gap-0.5 py-1.5 px-0.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         isSelected ? 'bg-emerald-500 text-white shadow-sm' : 'text-white/80 hover:bg-white/10'
                       }`}
                     >
@@ -1382,12 +1376,12 @@ function CameraContent() {
                             <h4 className="text-xs font-bold text-stone-900">
                               {analysisResult.dishName}
                             </h4>
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100/80 text-emerald-800">
+                            <span className="text-xs font-bold px-1.5 py-0.5 rounded-full bg-emerald-100/80 text-emerald-800">
                               {MEAL_TYPES.find((t) => t.id === mealType)?.icon}{' '}
                               {t.camera.meals[mealType] || mealType}
                             </span>
                           </div>
-                          <span className="text-[11px] font-semibold text-emerald-700">
+                          <span className="text-xs font-semibold text-emerald-700">
                             {t.camera.portionScoreValue} {calculatedTotals.portionScore} / 10
                           </span>
                         </div>
@@ -1397,7 +1391,7 @@ function CameraContent() {
                         <span className="font-extrabold text-orange-600 flex items-center gap-0.5 justify-end">
                           <Flame className="w-3 h-3" /> {calculatedTotals.calories} kcal
                         </span>
-                        <span className="text-[10px] text-stone-500">
+                        <span className="text-xs text-stone-500">
                           Na: {calculatedTotals.sodium_mg}mg
                         </span>
                       </div>
@@ -1461,6 +1455,18 @@ function CameraContent() {
                         </button>
                         <span className="text-xs font-bold text-white whitespace-nowrap">{t.camera.takePhoto}</span>
                       </>
+                    ) : !selectedImage ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={startCamera}
+                          aria-label={t.camera.startCamera}
+                          className="w-16 h-16 rounded-full border-4 border-white bg-emerald-600 text-white flex items-center justify-center shadow-lg hover:bg-emerald-700 active:scale-90 transition-all cursor-pointer"
+                        >
+                          <CameraIcon className="w-7 h-7" />
+                        </button>
+                        <span className="text-xs font-bold text-white whitespace-nowrap">{t.camera.startCamera}</span>
+                      </>
                     ) : (
                       <>
                         <button
@@ -1487,7 +1493,7 @@ function CameraContent() {
                         <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/60 bg-white/15 text-white backdrop-blur-md active:scale-90 transition-transform">
                           <RotateCcw className="w-5 h-5" />
                         </span>
-                        <span className="text-[11px] font-bold text-white">{t.camera.retake}</span>
+                        <span className="text-xs font-bold text-white">{t.camera.retake}</span>
                       </button>
                     )}
                   </div>
@@ -1504,7 +1510,7 @@ function CameraContent() {
               {/* Header */}
               <div className="flex items-start justify-between gap-3 border-b border-stone-200/80 pb-3">
                 <div>
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200 mb-1">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200 mb-1">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" /> {t.camera.verificationBadge}
                   </div>
                   <h3 className="text-base sm:text-lg font-black text-stone-900 tracking-tight">
@@ -1519,7 +1525,7 @@ function CameraContent() {
                   <span className="text-xs font-black text-orange-600 flex items-center justify-end gap-1">
                     <Flame className="w-3.5 h-3.5" /> {calculatedTotals.calories} kcal
                   </span>
-                  <span className="text-[10px] text-stone-500 block">
+                  <span className="text-xs text-stone-500 block">
                     {t.home.score}: {calculatedTotals.portionScore}/10
                   </span>
                 </div>
@@ -1555,7 +1561,7 @@ function CameraContent() {
                             {currentName}
                           </span>
                           {zone.isUserEdited && (
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/70 px-1.5 py-0.5 rounded-md">
+                            <span className="text-xs font-bold text-emerald-700 bg-emerald-100/70 px-1.5 py-0.5 rounded-md">
                               {t.camera.editedBadge}
                             </span>
                           )}
@@ -1563,11 +1569,11 @@ function CameraContent() {
 
                         <div className="flex items-center gap-1.5">
                           {isUncertain ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
                               <ShieldAlert className="w-3 h-3 text-amber-600" /> {t.camera.uncertainMatch}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-100/60 border border-emerald-200 px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-100/60 border border-emerald-200 px-2 py-0.5 rounded-full">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" /> {t.camera.confidentMatch}
                             </span>
                           )}
@@ -1604,7 +1610,7 @@ function CameraContent() {
                       {/* If Uncertain OR User clicked Edit: Show selectable alternatives & custom other input */}
                       {(isUncertain || isEditing) && (
                         <div className="mt-2.5 pt-2 border-t border-stone-200/60 space-y-2">
-                          <p className="text-[11px] font-bold text-stone-600">
+                          <p className="text-xs font-bold text-stone-600">
                             {isUncertain
                               ? t.camera.uncertainPrompt
                               : t.camera.selectAlternativePrompt}
@@ -1695,7 +1701,7 @@ function CameraContent() {
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-stone-400 font-bold">10%</span>
+                          <span className="text-xs text-stone-400 font-bold">10%</span>
                           <input
                             type="range"
                             min="10"
@@ -1706,10 +1712,10 @@ function CameraContent() {
                             className="w-full accent-emerald-600 cursor-pointer h-1.5 bg-stone-200 rounded-lg"
                             aria-label={`Adjust estimated portion for ${currentName}`}
                           />
-                          <span className="text-[10px] text-stone-400 font-bold">80%</span>
+                          <span className="text-xs text-stone-400 font-bold">80%</span>
                         </div>
 
-                        <div className="flex items-center justify-between mt-1 text-[11px] text-stone-500">
+                        <div className="flex items-center justify-between mt-1 text-xs text-stone-500">
                           <span>{t.camera.detectedNutrientsLabel}: {presentNutrients.length}</span>
                           <span className="text-emerald-700 font-semibold">{t.camera.updatesInstantly}</span>
                         </div>
@@ -1723,7 +1729,7 @@ function CameraContent() {
               <div className="rounded-2xl border-2 border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-sky-50/60 p-4 space-y-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200 mb-1">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200 mb-1">
                       <ClipboardList className="w-3.5 h-3.5 text-emerald-700" /> {t.camera.resultReportBadge}
                     </div>
                     <h4 className="text-base font-black text-stone-900">
@@ -1742,7 +1748,7 @@ function CameraContent() {
 
                 {/* Total Dish Nutrients (Full Plate) */}
                 <div>
-                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-stone-500 mb-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-stone-500 mb-2">
                     {t.camera.nutrientTotalsTitle}
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1759,7 +1765,7 @@ function CameraContent() {
                         key={item.def.key}
                         className={`rounded-xl border px-3 py-2 flex flex-col justify-between ${item.def.badgeClass}`}
                       >
-                        <span className="text-[11px] font-bold opacity-85">{item.label}</span>
+                        <span className="text-xs font-bold opacity-85">{item.label}</span>
                         <span className="text-base font-black tracking-tight mt-0.5">
                           {item.value.toLocaleString()} <span className="text-xs font-bold">{item.unit}</span>
                         </span>
@@ -1771,10 +1777,10 @@ function CameraContent() {
                 {/* Real-Time Recommended Portion Nutrients */}
                 <div className="rounded-xl border-2 border-emerald-200/90 bg-emerald-50/60 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-1 mb-2">
-                    <p className="text-[11px] font-black uppercase tracking-wider text-emerald-800">
+                    <p className="text-xs font-black uppercase tracking-wider text-emerald-800">
                       ✨ {t.camera.recommendedPortionTitle}
                     </p>
-                    <span className="text-[11px] font-semibold text-emerald-700">
+                    <span className="text-xs font-semibold text-emerald-700">
                       {t.camera.recommendedPortionHint}
                     </span>
                   </div>
@@ -1792,7 +1798,7 @@ function CameraContent() {
                         key={item.def.key}
                         className="rounded-xl border border-emerald-200 bg-white px-3 py-2 flex flex-col justify-between shadow-2xs"
                       >
-                        <span className="text-[11px] font-bold text-stone-600">{item.label}</span>
+                        <span className="text-xs font-bold text-stone-600">{item.label}</span>
                         <span className="text-base font-black tracking-tight text-emerald-900 mt-0.5">
                           {item.value.toLocaleString()} <span className="text-xs font-bold text-emerald-700">{item.unit}</span>
                         </span>
@@ -1856,7 +1862,7 @@ function CameraContent() {
                     </>
                   )}
                 </button>
-                <p className="text-center text-[11px] text-stone-500 mt-1.5">
+                <p className="text-center text-xs text-stone-500 mt-1.5">
                   {t.camera.pendingLogFooter}
                 </p>
               </div>

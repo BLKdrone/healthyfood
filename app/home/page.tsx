@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card } from '@/components/ui/Card';
@@ -30,7 +30,6 @@ import {
   ChevronLeft,
   ChevronRight,
   RefreshCw,
-  Bell,
   Clock,
   BarChart3,
   MessageCircle,
@@ -63,10 +62,13 @@ function HomePageContent() {
   const limits = useNutrientLimits();
   const searchParams = useSearchParams();
   const dateParam = searchParams.get('date');
+  const mealParam = searchParams.get('meal');
   const celebrateParam = searchParams.get('celebrate');
   const router = useRouter();
 
   const [profile, setProfile] = useState<Profile | null>(null);
+  // The profile and meals arrive together
+  const isLoaded = profile !== null;
 
   // Patients: unread messages from their doctor (shown as a banner)
   const [chatBanner, setChatBanner] = useState<{ count: number; name: string } | null>(null);
@@ -104,8 +106,6 @@ function HomePageContent() {
   });
   const [isStreakModalOpen, setIsStreakModalOpen] = useState(false);
   const [mascotMood, setMascotMood] = useState<MascotExpression>('happy');
-  const [activeReminderMeal, setActiveReminderMeal] = useState<{ id: string; title: string; loggedAt: string } | null>(null);
-  const [dismissedReminderIds, setDismissedReminderIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
@@ -118,12 +118,23 @@ function HomePageContent() {
   }, [dateParam]);
 
   useEffect(() => {
-    if (celebrateParam === 'true') {
+    // Wait for the data, so the window never shows a 0-day streak first
+    if (celebrateParam === 'true' && isLoaded) {
       setIsStreakModalOpen(true);
       setMascotMood('celebrating');
       fireConfetti({ particleCount: 40 });
     }
-  }, [celebrateParam]);
+  }, [celebrateParam, isLoaded]);
+
+  const closeStreakModal = () => {
+    setIsStreakModalOpen(false);
+    if (celebrateParam) {
+      // Celebrate once: take it out of the address ("me" keeps doctors on this page)
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete('celebrate');
+      window.history.replaceState(null, '', `/home?${params.toString() || 'me=1'}`);
+    }
+  };
 
   useEffect(() => {
     async function loadData() {
@@ -131,22 +142,6 @@ function HomePageContent() {
       const m = await DataLayer.getMeals();
       setProfile(p);
       setMeals(m);
-
-      // Check if any meal is older than 30 minutes and still pending intake
-      const overdue = m.find(
-        (meal) =>
-          meal.status === 'pending_intake' &&
-          Date.now() - new Date(meal.logged_at).getTime() >= 30 * 60 * 1000
-      );
-      if (overdue) {
-        if (!dismissedReminderIds[overdue.id]) {
-          setActiveReminderMeal({
-            id: overdue.id,
-            title: overdue.title,
-            loggedAt: overdue.logged_at,
-          });
-        }
-      }
     }
     loadData();
 
@@ -156,41 +151,45 @@ function HomePageContent() {
     const handleMealsUpdate = () => {
       DataLayer.getMeals().then(setMeals);
     };
-    const handleIntakeReminder = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (detail && !dismissedReminderIds[detail.mealId]) {
-        setActiveReminderMeal({
-          id: detail.mealId,
-          title: detail.title,
-          loggedAt: detail.loggedAt,
-        });
-      }
-    };
-    const handleCancelReminder = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (detail?.mealId) {
-        setActiveReminderMeal((prev) => (prev?.id === detail.mealId ? null : prev));
-      }
-    };
 
     window.addEventListener('plate_pal_profile_update', handleProfileUpdate);
     window.addEventListener('plate_pal_meals_updated', handleMealsUpdate);
-    window.addEventListener('plate_pal_intake_reminder', handleIntakeReminder);
-    window.addEventListener('plate_pal_intake_reminder_cancelled', handleCancelReminder);
 
     return () => {
       window.removeEventListener('plate_pal_profile_update', handleProfileUpdate);
       window.removeEventListener('plate_pal_meals_updated', handleMealsUpdate);
-      window.removeEventListener('plate_pal_intake_reminder', handleIntakeReminder);
-      window.removeEventListener('plate_pal_intake_reminder_cancelled', handleCancelReminder);
     };
-  }, [dismissedReminderIds]);
+  }, []);
 
   // Filter meals for the currently selected calendar date
   const displayedMeals = useMemo(
     () => DataLayer.filterMealsByDate(meals, selectedDate),
     [meals, selectedDate]
   );
+
+  // Shows the meal's own day, then scrolls to it once its card is on the page
+  const scrollToMealId = useRef<string | null>(null);
+  const goToMeal = (mealId: string, loggedAt: string) => {
+    scrollToMealId.current = mealId;
+    setSelectedDate(new Date(loggedAt));
+  };
+  useEffect(() => {
+    if (!scrollToMealId.current) return;
+    document.getElementById(`meal-${scrollToMealId.current}`)?.scrollIntoView({ behavior: 'smooth' });
+    scrollToMealId.current = null;
+  }, [displayedMeals]);
+
+  // "/home?meal=<id>" (from the popup) opens that meal once the meals have loaded
+  useEffect(() => {
+    const meal = mealParam ? meals.find((m) => m.id === mealParam) : undefined;
+    if (!meal) return;
+    const timer = window.setTimeout(() => {
+      goToMeal(meal.id, meal.logged_at);
+      // Drop the meal from the address, so the same link works again later
+      window.history.replaceState(null, '', `/home?date=${formatDateKey(new Date(meal.logged_at))}`);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [mealParam, meals]);
 
   // Compute dynamic streak
   const streakInfo = useMemo(
@@ -349,48 +348,6 @@ function HomePageContent() {
         </Link>
       )}
 
-      {/* 30-Minute Intake Reminder Banner */}
-      {activeReminderMeal && (
-        <div className="bg-amber-50 border-2 border-amber-300 rounded-[24px] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm animate-fadeIn">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-amber-200/80 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0 shadow-2xs">
-              <Clock className="w-5 h-5 text-amber-700 animate-pulse" />
-            </div>
-            <div>
-              <div className="inline-flex items-center gap-1 text-[10px] uppercase font-black tracking-wider text-amber-900 bg-amber-200/80 px-2 py-0.5 rounded-full mb-1">
-                <Bell className="w-3 h-3 text-amber-700" /> {t.home.pendingIntakeBanner}
-              </div>
-              <h3 className="text-sm sm:text-base font-black text-amber-950">
-                &quot;{activeReminderMeal.title}&quot;
-              </h3>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setDismissedReminderIds((prev) => ({ ...prev, [activeReminderMeal.id]: true }));
-                setActiveReminderMeal(null);
-              }}
-              className="text-xs font-bold text-stone-600 hover:text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
-            >
-              {t.home.dismissReminderBtn}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const card = document.getElementById(`meal-${activeReminderMeal.id}`);
-                card?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              className="text-xs font-black text-white bg-amber-600 hover:bg-amber-700 px-4 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
-            >
-              {t.home.confirmIntakeBtn} 🥣
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Date Navigator Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white rounded-2xl border-2 border-stone-200/90 p-3 sm:px-4 shadow-xs">
         <div className="flex items-center gap-2">
@@ -519,20 +476,33 @@ function HomePageContent() {
                 <span className="text-xs font-semibold text-stone-500">
                   {t.home.ofTarget} {calorieTarget.toLocaleString()} {t.common.calories}
                 </span>
-                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full mt-1 border border-emerald-200/60">
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full mt-1 border border-emerald-200/60">
                   {Math.round(calPercent)}% {t.home.consumed}
                 </span>
-                {pendingMeals.length > 0 && (
-                  <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-full mt-1 border border-amber-300">
-                    +{pendingCalories} {t.common.calories}
-                  </span>
-                )}
               </div>
             </div>
 
+            {/* Saved meals only count once the user records how much they ate */}
+            {pendingMeals.length > 0 && (
+              <button
+                type="button"
+                onClick={() => goToMeal(pendingMeals[0].id, pendingMeals[0].logged_at)}
+                className="w-full mt-3 flex items-center gap-3 p-3.5 rounded-2xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-300 text-left transition-colors cursor-pointer"
+              >
+                <Clock className="w-6 h-6 text-amber-700 shrink-0" />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-base font-black text-amber-950">{t.home.waitingTitle}</span>
+                  <span className="block text-sm text-amber-900">
+                    {t.home.waitingDesc.replace('{calories}', pendingCalories.toLocaleString())}
+                  </span>
+                </span>
+                <ChevronRight className="w-5 h-5 text-amber-700 shrink-0" />
+              </button>
+            )}
+
             {/* Mini Nutrient Indicator Bars */}
             <div className="w-full space-y-3.5 mt-4 pt-4 border-t border-stone-100 text-left">
-              <p className="text-[11px] font-semibold text-stone-500">
+              <p className="text-xs font-semibold text-stone-500">
                 {hasDoctorLimits ? t.limits.sourceDoctor : t.limits.sourceGuideline}
               </p>
               {trackedNutrients.includes('sodium_mg') && (
@@ -734,7 +704,7 @@ function HomePageContent() {
                 🍽️
               </div>
               <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
                   {language === 'th' ? 'มื้อเย็นวันนี้' : 'Evening Dinner Suggestion'}
                 </span>
                 <h4 className="text-base font-bold text-emerald-950">
@@ -759,7 +729,8 @@ function HomePageContent() {
       {/* Duolingo Streak & Milestones Dialog */}
       <StreakModal
         isOpen={isStreakModalOpen}
-        onClose={() => setIsStreakModalOpen(false)}
+        onClose={closeStreakModal}
+        remindIntake={celebrateParam === 'true'}
         streakInfo={streakInfo}
         profile={profile}
         onProfileUpdate={(updated) => setProfile(updated)}

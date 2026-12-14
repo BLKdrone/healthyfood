@@ -47,7 +47,7 @@ export function BottomNav() {
     // Center camera item handled specially
     { label: t.nav.nextMeal, href: '/next-meal', icon: Utensils, isProfile: false },
     {
-      label: profile ? `${t.home.levelPill} ${profile.level}` : t.nav.profile,
+      label: t.nav.profileShort,
       href: '/login',
       icon: User,
       isProfile: true,
@@ -81,7 +81,7 @@ export function BottomNav() {
                   />
                 )}
               </div>
-              <span className="text-[11px] mt-1 text-center truncate max-w-[70px]">{item.label}</span>
+              <span className="text-xs mt-1 text-center truncate max-w-[76px]">{item.label}</span>
             </Link>
           );
         })}
@@ -106,7 +106,7 @@ export function BottomNav() {
                   />
                 )}
               </div>
-              <span className="text-[11px] mt-1">{t.nav.scan}</span>
+              <span className="text-xs mt-1">{t.nav.scan}</span>
             </Link>
           );
         })()}
@@ -146,7 +146,7 @@ export function BottomNav() {
                   />
                 )}
               </div>
-              <span className="text-[11px] mt-1 text-center truncate max-w-[70px]">{item.label}</span>
+              <span className="text-xs mt-1 text-center truncate max-w-[76px]">{item.label}</span>
             </Link>
           );
         })}

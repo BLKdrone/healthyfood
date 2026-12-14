@@ -1,8 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { ResponsiveSheet } from '@/components/ui/ResponsiveSheet';
+import { DIALOG_OPEN_EVENT } from '@/components/meal/IntakePopup';
 import { Mascot } from '@/components/mascot/Mascot';
 import { fireConfetti } from '@/components/effects/Confetti';
 import { DataLayer, type StreakInfo } from '@/lib/data-layer';
@@ -24,6 +25,8 @@ interface StreakModalProps {
   streakInfo: StreakInfo | null;
   profile: Profile | null;
   onProfileUpdate?: (updated: Profile) => void;
+  /** Right after saving a meal: remind the user to record how much they ate */
+  remindIntake?: boolean;
 }
 
 export function StreakModal({
@@ -32,8 +35,19 @@ export function StreakModal({
   streakInfo,
   profile,
   onProfileUpdate,
+  remindIntake = false,
 }: StreakModalProps) {
   const { t, language } = useTranslation();
+
+  // Keeps the "How much did you eat?" popup from opening on top of this window
+  useEffect(() => {
+    if (!isOpen) return;
+    window.dispatchEvent(new CustomEvent(DIALOG_OPEN_EVENT, { detail: true }));
+    return () => {
+      window.dispatchEvent(new CustomEvent(DIALOG_OPEN_EVENT, { detail: false }));
+    };
+  }, [isOpen]);
+
   const currentStreak = streakInfo?.currentStreak ?? profile?.streak_count ?? 0;
   const isLoggedToday = streakInfo?.isLoggedToday ?? false;
   const freezes = profile?.streak_freezes ?? 0;
@@ -96,6 +110,17 @@ export function StreakModal({
             </p>
           </div>
         </div>
+
+        {remindIntake && (
+          <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-left">
+            <Clock className="w-7 h-7 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-lg font-black text-amber-950">{t.streakModal.remindTitle}</p>
+              <p className="text-base font-bold text-amber-950">{t.streakModal.remindText}</p>
+              <p className="text-sm text-amber-900 mt-1">{t.streakModal.remindWhy}</p>
+            </div>
+          </div>
+        )}
 
         {/* 7-Day Week Calendar */}
         <div className="bg-stone-50 rounded-2xl border-2 border-stone-200 p-3.5 shadow-xs">
@@ -210,7 +235,15 @@ export function StreakModal({
 
         {/* Action Button */}
         <div className="pt-1 space-y-2">
-          {!isLoggedToday ? (
+          {remindIntake ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full min-h-[52px] px-4 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white font-black text-base shadow-md transition-colors cursor-pointer"
+            >
+              {t.streakModal.remindOk}
+            </button>
+          ) : !isLoggedToday ? (
             <Link
               href="/"
               onClick={onClose}

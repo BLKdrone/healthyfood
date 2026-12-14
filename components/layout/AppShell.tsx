@@ -3,6 +3,7 @@
 import React from 'react';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
+import { IntakePopup } from '@/components/meal/IntakePopup';
 import { LanguageProvider } from '@/lib/i18n/LanguageContext';
 
 interface AppShellProps {
@@ -25,6 +26,9 @@ export function AppShell({ children }: AppShellProps) {
 
         {/* Mobile/Tablet Bottom Navigation Bar (visible on < lg) */}
         <BottomNav />
+
+        {/* Asks how much the user ate when a saved meal has no answer yet */}
+        <IntakePopup />
       </div>
     </LanguageProvider>
   );

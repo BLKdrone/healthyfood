@@ -33,6 +33,7 @@ export interface TranslationDictionary {
     camera: string;
     nextMeal: string;
     profile: string;
+    profileShort: string;
     scan: string;
     smart: string;
     goals: string;
@@ -69,9 +70,14 @@ export interface TranslationDictionary {
     noMealsSubtitle: string;
     scanFirstMeal: string;
     score: string;
-    pendingIntakeBanner: string;
     confirmIntakeBtn: string;
-    dismissReminderBtn: string;
+    waitingTitle: string;
+    waitingDesc: string;
+    popupTitle: string;
+    popupDesc: string;
+    popupMoreOne: string;
+    popupMoreMany: string;
+    popupLater: string;
   };
   camera: {
     title: string;
@@ -99,6 +105,7 @@ export interface TranslationDictionary {
     yourPhoto: string;
     plateMockup: string;
     startCamera: string;
+    emptyHint: string;
     stopCamera: string;
     tryAgain: string;
     loadingVision: string;
@@ -298,7 +305,6 @@ export interface TranslationDictionary {
     macrosTitle: string;
     feedbackTitle: string;
     estimatedTag: string;
-    simulateReminder: string;
     collapse: string;
     originalDetected: string;
     recShort: string;
@@ -322,6 +328,10 @@ export interface TranslationDictionary {
     categories: { veggies: string; protein: string; carbs: string };
   };
   streakModal: {
+    remindTitle: string;
+    remindText: string;
+    remindWhy: string;
+    remindOk: string;
     title: string;
     streakSubtitle: string;
     bestStreak: string;
