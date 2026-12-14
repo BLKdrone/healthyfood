@@ -25,6 +25,7 @@ export interface TranslationDictionary {
     mg: string;
     days: string;
     portions: string;
+    saveFailed: string;
   };
   nav: {
     home: string;

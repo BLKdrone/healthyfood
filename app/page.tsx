@@ -160,6 +160,47 @@ function getRecommendedIntakePercent(zone: PlateZone): number {
   return 100;
 }
 
+// Rough nutrition differences between foods, used when the user corrects what the AI saw.
+// Checked in this order, so "tofu with minced pork" counts as tofu.
+const FOOD_GROUPS: { match: RegExp; calories: number; sodium: number; carbs: number; protein: number }[] = [
+  { match: /chicken|turkey|ไก่/, calories: 0.88, sodium: 0.82, carbs: 1, protein: 1.15 },
+  { match: /fish|salmon|ปลา|แซลมอน/, calories: 0.82, sodium: 0.75, carbs: 1, protein: 1.08 },
+  { match: /tofu|\bplant|เต้าหู้/, calories: 0.65, sodium: 0.55, carbs: 1, protein: 0.85 },
+  { match: /pork|tonkatsu|beef|หมู|ทงคัตสึ|เนื้อ/, calories: 1.18, sodium: 1.25, carbs: 1, protein: 1 },
+  { match: /\bbrown\b|quinoa|ข้าวกล้อง|ไรซ์เบอร์รี่|ควินัว/, calories: 0.94, sodium: 1, carbs: 0.88, protein: 1 },
+];
+
+function findFoodGroup(name: string) {
+  // Fish sauce and fermented fish are seasonings, not a fish dish
+  const food = name.toLowerCase().replace(/fish sauce|น้ำปลา|ปลาร้า/g, ' ');
+  return FOOD_GROUPS.find((group) => group.match.test(food));
+}
+
+/**
+ * Nutrition of a food after the user corrects its name or portion. `original` must be the zone as
+ * the AI returned it. A nutrient the AI estimated as 0 stays 0.
+ */
+function estimateZoneNutrition(original: PlateZone, foodName: string, ratio: number) {
+  const group = findFoodGroup(foodName);
+  // Same kind of food as the AI saw (or an unknown one): keep the AI's own numbers
+  const change = group && group !== findFoodGroup(original.name) ? group : null;
+  // 30 is the share the analyzer assumes when the AI gives none
+  const portion = ratio === original.actualRatio ? 1 : ratio / (original.actualRatio || 30);
+  const scaled = (factor: number) => scaleNutrientMap(original, factor * portion);
+
+  const nutrients = scaled(change?.calories ?? 1);
+  nutrients.sodium_mg = scaled(change?.sodium ?? 1).sodium_mg;
+  nutrients.carbs_g = scaled(change?.carbs ?? 1).carbs_g;
+  nutrients.protein_g = scaled(change?.protein ?? 1).protein_g;
+  return {
+    calories: nutrients.calories,
+    sodium_mg: nutrients.sodium_mg,
+    carbs_g: nutrients.carbs_g,
+    protein_g: nutrients.protein_g,
+    nutrients,
+  };
+}
+
 // Formats floating bubble guidance with the food's exact card name (and no nutrient text).
 function portionAdvice(zone: PlateZone, language: 'en' | 'th' = 'en'): string {
   const isTh = language === 'th';
@@ -304,6 +345,10 @@ function CameraContent() {
   const [needsLogin, setNeedsLogin] = useState(false);
   const [analysisImageAspectRatio, setAnalysisImageAspectRatio] = useState<number | null>(null);
   const [isLogged, setIsLogged] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  // The photo already uploaded for this meal, so trying again doesn't store it twice
+  const uploadedPhotoRef = useRef<{ source: string; url: string } | null>(null);
 
   const overlayData = useMemo(() => {
     if (!analysisResult) {
@@ -658,85 +703,42 @@ function CameraContent() {
     };
   }, [verifiedZones, analysisResult]);
 
-  // Handler for selecting food alternatives
+  // Both handlers start again from the AI's original zone (same position in the list), never from
+  // numbers that were already adjusted, so repeated or undone changes can't add up.
   const handleSelectAlternative = (zoneId: string, newFoodName: string) => {
+    const originals = analysisResult?.zones ?? [];
     setVerifiedZones((prev) =>
-      prev.map((z) => {
-        if (z.id !== zoneId) return z;
-        let calFactor = 1.0;
-        let naFactor = 1.0;
-        let cFactor = 1.0;
-        let pFactor = 1.0;
-        const lower = newFoodName.toLowerCase();
-        if (lower.includes('chicken') || lower.includes('turkey')) {
-          calFactor = 0.88;
-          naFactor = 0.82;
-          pFactor = 1.15;
-        } else if (lower.includes('fish') || lower.includes('salmon')) {
-          calFactor = 0.82;
-          naFactor = 0.75;
-          pFactor = 1.08;
-        } else if (lower.includes('tofu') || lower.includes('plant')) {
-          calFactor = 0.65;
-          naFactor = 0.55;
-          pFactor = 0.85;
-        } else if (lower.includes('pork') || lower.includes('tonkatsu') || lower.includes('beef')) {
-          calFactor = 1.18;
-          naFactor = 1.25;
-        } else if (lower.includes('brown') || lower.includes('quinoa')) {
-          calFactor = 0.94;
-          cFactor = 0.88;
-        }
-
-        const nextCalories = Math.max(1, Math.round((z.calories || 150) * calFactor));
-        const nextSodium = Math.max(1, Math.round((z.sodium_mg || 120) * naFactor));
-        const nextCarbs = Math.max(0, Math.round((z.carbs_g || 15) * cFactor));
-        const nextProtein = Math.max(0, Math.round((z.protein_g || 10) * pFactor));
-        const nextNutrients = {
-          ...scaleNutrientMap(z, calFactor),
-          calories: nextCalories,
-          sodium_mg: nextSodium,
-          carbs_g: nextCarbs,
-          protein_g: nextProtein,
-        };
-
-        return {
-          ...z,
-          name: newFoodName,
-          userConfirmedName: newFoodName,
-          isUserEdited: true,
-          confidence: 'high', // Confirmed by user
-          calories: nextCalories,
-          sodium_mg: nextSodium,
-          carbs_g: nextCarbs,
-          protein_g: nextProtein,
-          nutrients: nextNutrients,
-        };
-      })
+      prev.map((z, i) =>
+        z.id === zoneId
+          ? {
+              ...z,
+              ...estimateZoneNutrition(originals[i] ?? z, newFoodName, z.actualRatio),
+              name: newFoodName,
+              userConfirmedName: newFoodName,
+              isUserEdited: true,
+              confidence: 'high', // Confirmed by user
+            }
+          : z
+      )
     );
     setIsOtherActive((prev) => ({ ...prev, [zoneId]: false }));
   };
 
   // Handler for portion editing (no confirmation required by default)
   const handlePortionChange = (zoneId: string, newRatio: number) => {
+    const originals = analysisResult?.zones ?? [];
     setVerifiedZones((prev) =>
-      prev.map((z) => {
-        if (z.id !== zoneId) return z;
-        const oldRatio = z.actualRatio || 1;
-        const scale = newRatio / oldRatio;
-        const scaledNutrients = scaleNutrientMap(z, scale);
-        return {
-          ...z,
-          actualRatio: newRatio,
-          isUserEdited: true,
-          estimatedGrams: Math.round(newRatio * 3.5),
-          calories: Math.max(1, scaledNutrients.calories ?? Math.round((z.calories || 100) * scale)),
-          sodium_mg: Math.max(1, scaledNutrients.sodium_mg ?? Math.round((z.sodium_mg || 100) * scale)),
-          carbs_g: Math.max(0, scaledNutrients.carbs_g ?? Math.round((z.carbs_g || 15) * scale)),
-          protein_g: Math.max(0, scaledNutrients.protein_g ?? Math.round((z.protein_g || 10) * scale)),
-          nutrients: scaledNutrients,
-        };
-      })
+      prev.map((z, i) =>
+        z.id === zoneId
+          ? {
+              ...z,
+              ...estimateZoneNutrition(originals[i] ?? z, z.name, newRatio),
+              actualRatio: newRatio,
+              isUserEdited: true,
+              estimatedGrams: Math.round(newRatio * 3.5),
+            }
+          : z
+      )
     );
   };
 
@@ -884,6 +886,7 @@ function CameraContent() {
     setAnalysisResult(null);
     setAnalysisError(null);
     setNeedsLogin(false);
+    setSaveFailed(false);
     setAnalysisImageAspectRatio(null);
     // The server only allows signed-in users to scan. Check here first, because in
     // production Next.js hides server error messages, so the user would only see a generic failure.
@@ -1016,14 +1019,17 @@ function CameraContent() {
 
   // Handle logging meal
   const handleLogMeal = async () => {
-    if (!analysisResult) return;
+    if (!analysisResult || isSaving || isLogged) return;
 
-    setIsLogged(true); // Disable button immediately while uploading
+    setIsSaving(true); // Disable button immediately while uploading
+    setSaveFailed(false);
 
     let finalImageUrl = selectedImage || SAMPLE_DISHES[0].url;
 
     // If it's a local object URL or data URL, upload it to Supabase first
-    if (finalImageUrl.startsWith('blob:') || finalImageUrl.startsWith('data:')) {
+    if (uploadedPhotoRef.current?.source === finalImageUrl) {
+      finalImageUrl = uploadedPhotoRef.current.url;
+    } else if (finalImageUrl.startsWith('blob:') || finalImageUrl.startsWith('data:')) {
       try {
         const response = await fetch(finalImageUrl);
         const blob = await response.blob();
@@ -1031,6 +1037,7 @@ function CameraContent() {
 
         const uploadedUrl = await DataLayer.uploadMealImage(blob, ext);
         if (uploadedUrl) {
+          uploadedPhotoRef.current = { source: finalImageUrl, url: uploadedUrl };
           finalImageUrl = uploadedUrl;
         }
       } catch (err) {
@@ -1070,29 +1077,38 @@ function CameraContent() {
       };
     });
 
-    await DataLayer.logMeal({
-      title: analysisResult.dishName,
-      meal_type: mealType,
-      image_url: finalImageUrl,
-      portion_score: calculatedTotals.portionScore,
-      calories: calculatedTotals.calories,
-      sodium_mg: calculatedTotals.sodium_mg,
-      carbs_g: calculatedTotals.carbs_g,
-      protein_g: calculatedTotals.protein_g,
-      friendly_note: analysisResult.friendlyFeedback,
-      logged_at: targetDateTimestamp,
-      time_label: timeLabel,
-      status: 'pending_intake',
-      reminder_scheduled_at: targetDateTimestamp,
-      components,
-      estimated_calories: calculatedTotals.calories,
-      estimated_sodium_mg: calculatedTotals.sodium_mg,
-      estimated_carbs_g: calculatedTotals.carbs_g,
-      estimated_protein_g: calculatedTotals.protein_g,
-      nutrients: calculatedTotals.nutrients,
-      estimated_nutrients: calculatedTotals.nutrients,
-      plate: analysisResult.plate,
-    });
+    const saved = await DataLayer
+      .logMeal({
+        title: analysisResult.dishName,
+        meal_type: mealType,
+        image_url: finalImageUrl,
+        portion_score: calculatedTotals.portionScore,
+        calories: calculatedTotals.calories,
+        sodium_mg: calculatedTotals.sodium_mg,
+        carbs_g: calculatedTotals.carbs_g,
+        protein_g: calculatedTotals.protein_g,
+        friendly_note: analysisResult.friendlyFeedback,
+        logged_at: targetDateTimestamp,
+        time_label: timeLabel,
+        status: 'pending_intake',
+        reminder_scheduled_at: targetDateTimestamp,
+        components,
+        estimated_calories: calculatedTotals.calories,
+        estimated_sodium_mg: calculatedTotals.sodium_mg,
+        estimated_carbs_g: calculatedTotals.carbs_g,
+        estimated_protein_g: calculatedTotals.protein_g,
+        nutrients: calculatedTotals.nutrients,
+        estimated_nutrients: calculatedTotals.nutrients,
+        plate: analysisResult.plate,
+      })
+      .catch(() => null);
+    setIsSaving(false);
+    if (!saved) {
+      // Keep the scan on screen so the user can try again
+      setSaveFailed(true);
+      return;
+    }
+    setIsLogged(true);
 
     // Request notification permission for the 30-min reminder
     requestNotificationPermission().catch(() => {});
@@ -1388,6 +1404,12 @@ function CameraContent() {
                     </div>
                   </div>
 
+                  {saveFailed && (
+                    <p role="alert" className="p-2.5 rounded-xl bg-rose-50 text-rose-800 text-xs font-semibold">
+                      {t.common.saveFailed}
+                    </p>
+                  )}
+
                   {/* Actions inside viewfinder */}
                   <div className="flex gap-2">
                     <button
@@ -1396,6 +1418,7 @@ function CameraContent() {
                         setAnalysisResult(null);
                         setVerifiedZones([]);
                       }}
+                      disabled={isSaving}
                       className="px-3 py-2.5 rounded-full bg-stone-800 text-stone-300 text-xs font-bold hover:bg-stone-700 transition-colors cursor-pointer"
                     >
                       {t.camera.retake}
@@ -1403,13 +1426,15 @@ function CameraContent() {
                     <button
                       type="button"
                       onClick={handleLogMeal}
-                      disabled={isLogged}
+                      disabled={isSaving || isLogged}
                       className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xs sm:text-sm shadow-md transition-colors cursor-pointer disabled:opacity-50"
                     >
                       {isLogged ? (
                         <>
                           <CheckCircle className="w-4 h-4" /> {t.camera.loggedSuccess}
                         </>
+                      ) : isSaving ? (
+                        t.common.loading
                       ) : (
                         <>
                           {t.camera.logThisMeal} <ArrowRight className="w-4 h-4" />
@@ -1808,16 +1833,23 @@ function CameraContent() {
 
               {/* Primary Action Button */}
               <div className="pt-2">
+                {saveFailed && (
+                  <p role="alert" className="mb-2 p-3 rounded-2xl bg-rose-50 text-rose-800 text-sm font-semibold">
+                    {t.common.saveFailed}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={handleLogMeal}
-                  disabled={isLogged}
+                  disabled={isSaving || isLogged}
                   className="w-full flex items-center justify-center gap-2 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-md transition-all cursor-pointer disabled:opacity-50"
                 >
                   {isLogged ? (
                     <>
                       <CheckCircle className="w-4 h-4" /> {t.camera.loggingRedirecting}
                     </>
+                  ) : isSaving ? (
+                    t.common.loading
                   ) : (
                     <>
                       {t.camera.confirmFoodsAndLog} ({calculatedTotals.calories} {t.common.calories}) <ArrowRight className="w-4 h-4" />

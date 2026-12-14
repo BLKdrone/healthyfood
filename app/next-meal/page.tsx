@@ -104,6 +104,7 @@ export default function NextMealPage() {
   const [aiFailed, setAiFailed] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [savingTitle, setSavingTitle] = useState<string | null>(null);
+  const [failedTitle, setFailedTitle] = useState<string | null>(null);
   const [savedTitle, setSavedTitle] = useState<string | null>(null);
 
   useEffect(() => {
@@ -194,11 +195,13 @@ export default function NextMealPage() {
     setDishes(null);
     setShownTitles([]);
     setHasError(false);
+    setFailedTitle(null);
   };
 
   const handleSuggest = async () => {
     setIsAsking(true);
     setHasError(false);
+    setFailedTitle(null);
     try {
       const amounts: DayAmount[] = rows.map((r) => ({
         key: r.key,
@@ -231,6 +234,7 @@ export default function NextMealPage() {
 
   const handleChoose = async (dish: SuggestedDish) => {
     setSavingTitle(dish.title);
+    setFailedTitle(null);
     const now = new Date();
     const usualTime = new Date(now);
     usualTime.setHours(MEAL_HOUR[mealType], 0, 0, 0);
@@ -241,31 +245,38 @@ export default function NextMealPage() {
       carbs_g: dish.nutrients.carbs_g ?? 0,
       protein_g: dish.nutrients.protein_g ?? 0,
     };
-    const saved = await DataLayer.logMeal({
-      title: dish.title,
-      meal_type: mealType,
-      image_url: '',
-      portion_score: 9,
-      ...core,
-      nutrients: dish.nutrients,
-      estimated_nutrients: dish.nutrients,
-      friendly_note: dish.details,
-      logged_at: mealTime.toISOString(),
-      status: 'pending_intake',
-      // One food at 100% recommended, so eating all of it counts as following the suggestion
-      components: [
-        {
-          id: SUGGESTION_COMPONENT_ID,
-          name: dish.title,
-          category: 'carbs',
-          confidence: 'medium',
-          detectedRatio: 100,
-          recommendedIntakePercent: 100,
-          ...core,
-          nutrients: dish.nutrients,
-        },
-      ],
-    });
+    const saved = await DataLayer
+      .logMeal({
+        title: dish.title,
+        meal_type: mealType,
+        image_url: '',
+        portion_score: 9,
+        ...core,
+        nutrients: dish.nutrients,
+        estimated_nutrients: dish.nutrients,
+        friendly_note: dish.details,
+        logged_at: mealTime.toISOString(),
+        status: 'pending_intake',
+        // One food at 100% recommended, so eating all of it counts as following the suggestion
+        components: [
+          {
+            id: SUGGESTION_COMPONENT_ID,
+            name: dish.title,
+            category: 'carbs',
+            confidence: 'medium',
+            detectedRatio: 100,
+            recommendedIntakePercent: 100,
+            ...core,
+            nutrients: dish.nutrients,
+          },
+        ],
+      })
+      .catch(() => null);
+    if (!saved) {
+      setSavingTitle(null);
+      setFailedTitle(dish.title);
+      return;
+    }
     setData({ ...data, meals: [saved, ...data.meals] });
     setSavingTitle(null);
     setSavedTitle(dish.title);
@@ -406,6 +417,11 @@ export default function NextMealPage() {
               >
                 {savingTitle === dish.title ? t.common.loading : t.nextMeal.chooseThisMeal}
               </button>
+              {failedTitle === dish.title && (
+                <p role="alert" className="p-3 rounded-2xl bg-rose-50 text-rose-800 text-base font-semibold">
+                  {t.common.saveFailed}
+                </p>
+              )}
             </Card>
           ))}
         </section>

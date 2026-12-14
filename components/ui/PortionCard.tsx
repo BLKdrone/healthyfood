@@ -55,6 +55,7 @@ export function PortionCard({
   const isPending = meal.status === 'pending_intake';
   const [isTrackerOpen, setIsTrackerOpen] = useState<boolean>(isPending && !readOnly);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [saveFailed, setSaveFailed] = useState<boolean>(false);
   const [isScanOpen, setIsScanOpen] = useState<boolean>(false);
   // Private photos need a temporary signed link before they can be shown.
   const { url: imageUrl } = useMealImageUrl(meal.image_url);
@@ -141,15 +142,19 @@ export function PortionCard({
   // Confirm Intake Handler
   const handleConfirmIntake = async () => {
     setIsSubmitting(true);
+    setSaveFailed(false);
     try {
       const updated = await DataLayer.confirmMealIntake(meal.id, sliderValues);
       if (updated) {
         fireConfetti({ particleCount: 25 });
         onIntakeUpdated?.(updated);
         setIsTrackerOpen(false);
+      } else {
+        setSaveFailed(true);
       }
     } catch (err) {
       console.error('Error confirming intake:', err);
+      setSaveFailed(true);
     } finally {
       setIsSubmitting(false);
     }
@@ -568,6 +573,11 @@ export function PortionCard({
               <span>{isSubmitting ? (language === 'th' ? 'กำลังบันทึก...' : 'Saving...') : (language === 'th' ? 'ยืนยันการทานจริง' : 'Confirm Actual Intake')}</span>
             </button>
           </div>
+          {saveFailed && (
+            <p role="alert" className="mt-2 p-3 rounded-xl bg-rose-50 text-rose-800 text-sm font-semibold">
+              {t.common.saveFailed}
+            </p>
+          )}
         </div>
       )}
     </Card>

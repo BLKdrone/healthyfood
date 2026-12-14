@@ -13,6 +13,7 @@ export const enDictionary: TranslationDictionary = {
     mg: 'mg',
     days: 'Days',
     portions: 'portions',
+    saveFailed: 'Could not save. Please check your internet and try again.',
   },
   nav: {
     home: 'Home Dashboard',

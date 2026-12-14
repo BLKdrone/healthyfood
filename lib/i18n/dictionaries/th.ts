@@ -13,6 +13,7 @@ export const thDictionary: TranslationDictionary = {
     mg: 'มก.',
     days: 'วัน',
     portions: 'ส่วน',
+    saveFailed: 'บันทึกไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง',
   },
   nav: {
     home: 'หน้าหลัก',

@@ -791,12 +791,13 @@ export const DataLayer = {
     return getStored<Meal[]>(STORAGE_KEYS.MEALS, INITIAL_MEALS);
   },
 
+  /** Saves a meal. Returns null when it could not be saved (no XP or reminder is given then). */
   async logMeal(
     meal: Omit<Meal, 'id' | 'logged_at' | 'time_label'> & {
       logged_at?: string;
       time_label?: string;
     }
-  ): Promise<Meal> {
+  ): Promise<Meal | null> {
     const timestamp = meal.logged_at || new Date().toISOString();
     const timeLabel =
       meal.time_label ||
@@ -826,6 +827,11 @@ export const DataLayer = {
     };
 
     const cloud = await getCloudSession();
+    // Offline or signed out of the real app: a meal kept only in this browser would never be shown
+    if (!cloud && this.isLive()) {
+      console.error('Could not save meal: no connection to your account.');
+      return null;
+    }
     const currentMeals = await this.getMeals();
 
     if (cloud) {
@@ -834,12 +840,11 @@ export const DataLayer = {
         .insert({ user_id: cloud.user.id, ...mealToRow(newMeal) })
         .select()
         .single();
-      if (error) {
-        console.error('Could not save meal to your account:', error.message);
+      if (error || !data) {
+        console.error('Could not save meal to your account:', error?.message ?? 'no meal returned');
+        return null;
       }
-      if (data) {
-        newMeal.id = data.id;
-      }
+      newMeal.id = data.id;
     }
 
     // Schedule after the cloud insert so the reminder uses the final meal id.
@@ -960,6 +965,7 @@ export const DataLayer = {
     setStored(STORAGE_KEYS.MEALS, updatedMeals);
   },
 
+  /** Saves how much was really eaten. Returns null when it could not be saved. */
   async confirmMealIntake(
     mealId: string,
     componentIntakes: Record<string, number>
@@ -1009,13 +1015,14 @@ export const DataLayer = {
       nutrients: actualNutrients,
     };
 
-    // Cancel 30-min reminder
-    cancelIntakeReminder(mealId);
-
     const cloud = await getCloudSession();
+    if (!cloud && this.isLive()) {
+      console.error('Could not save intake: no connection to your account.');
+      return null;
+    }
     if (cloud) {
       const row = mealToRow(updatedMeal);
-      const { error } = await cloud.supabase
+      const { data, error } = await cloud.supabase
         .from('meals')
         .update({
           status: row.status,
@@ -1027,14 +1034,20 @@ export const DataLayer = {
           protein_g: row.protein_g,
           nutrients: row.nutrients,
         })
-        .eq('id', mealId);
-      if (error) {
-        console.error('Could not save intake to your account:', error.message);
+        .eq('id', mealId)
+        .select('id');
+      // An update that matches no meal gives no error, so check that one was really changed
+      if (error || !data?.length) {
+        console.error('Could not save intake to your account:', error?.message ?? 'meal not found');
+        return null;
       }
     } else {
       const updatedMeals = currentMeals.map((m) => (m.id === mealId ? updatedMeal : m));
       setStored(STORAGE_KEYS.MEALS, updatedMeals);
     }
+
+    // Saved, so the 30-min reminder is no longer needed
+    cancelIntakeReminder(mealId);
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('plate_pal_meals_updated', { detail: { mealId } }));

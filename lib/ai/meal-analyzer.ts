@@ -102,8 +102,14 @@ const responseSchema: Schema = {
             type: Type.STRING,
             enum: ['veggies', 'protein', 'carbs'],
           },
-          targetRatio: { type: Type.NUMBER },
-          actualRatio: { type: Type.NUMBER },
+          targetRatio: {
+            type: Type.NUMBER,
+            description: 'Ideal percent of a balanced plate, from 0 to 100. Write 25 for 25%, never 0.25',
+          },
+          actualRatio: {
+            type: Type.NUMBER,
+            description: 'Percent of the food on the plate that this zone covers, from 0 to 100. Write 35 for 35%, never 0.35',
+          },
           status: {
             type: Type.STRING,
             enum: ['optimal', 'increase', 'decrease'],
@@ -194,6 +200,12 @@ function parseMealJson(text: string) {
   }
 }
 
+/** The AI sometimes sends plate shares as fractions (0.35) instead of percentages (35). Returns percentages. */
+function toPercentages(shares: number[]): number[] {
+  const areFractions = shares.some((n) => n > 0) && shares.every((n) => !(n > 1));
+  return areFractions ? shares.map((n) => Math.round(n * 100)) : shares;
+}
+
 function isNonRetryableApiError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   const status = (error as { status?: number }).status;
@@ -256,7 +268,7 @@ export async function analyzeMeal(
                 },
               },
               {
-                text: `Analyze the food visible in this meal image and return valid JSON matching the schema. Estimate total dish and per-zone calories, carbs_g, protein_g, and sodium_mg. IMPORTANT: Many foods contain multiple nutrients (for example, breaded fried chicken/tonkatsu contains protein_g, carbs_g from breading, and sodium_mg from seasoning; grains/rice contain carbs_g and some protein_g). Estimate EVERY nutrient present in EACH individual zone accurately rather than putting zero for secondary nutrients. For each zone also estimate ${optionalNutrientPromptList} (use 0 only when the food truly contains none). Return at least one zone for the visible food; include a separate zone for each visible vegetable, protein, or carbohydrate region. Never return an empty zones array. First return plate: the bounding box of the whole bowl or plate (its outer rim) as ymin, xmin, ymax, xmax on a 0-1000 scale. For each zone, return a polygon of 6 to 10 {y, x} points on a 0-1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right, relative to the full input image) that tightly traces only that food, staying on the food and strictly inside the plate or bowl rim, never on the table or background. For each zone set confidence ("high", "medium", or "low"). If confidence is medium or low, or if the food could easily be another dish (e.g. pork vs chicken cutlet, fried fish, tofu), list 2 to 4 likely alternatives. For each zone set actualRatio to the percent of the food on the plate that this zone covers (all zones together should add up to about 100), and targetRatio to the ideal percent for a balanced plate (veggies 50, protein 25, carbs 25). ${languagePrompt} Give a portion score from 0 to 10 and friendly feedback.`,
+                text: `Analyze the food visible in this meal image and return valid JSON matching the schema. Estimate total dish and per-zone calories, carbs_g, protein_g, and sodium_mg. IMPORTANT: Many foods contain multiple nutrients (for example, breaded fried chicken/tonkatsu contains protein_g, carbs_g from breading, and sodium_mg from seasoning; grains/rice contain carbs_g and some protein_g). Estimate EVERY nutrient present in EACH individual zone accurately rather than putting zero for secondary nutrients. For each zone also estimate ${optionalNutrientPromptList} (use 0 only when the food truly contains none). Return at least one zone for the visible food; include a separate zone for each visible vegetable, protein, or carbohydrate region. Never return an empty zones array. First return plate: the bounding box of the whole bowl or plate (its outer rim) as ymin, xmin, ymax, xmax on a 0-1000 scale. For each zone, return a polygon of 6 to 10 {y, x} points on a 0-1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right, relative to the full input image) that tightly traces only that food, staying on the food and strictly inside the plate or bowl rim, never on the table or background. For each zone set confidence ("high", "medium", or "low"). If confidence is medium or low, or if the food could easily be another dish (e.g. pork vs chicken cutlet, fried fish, tofu), list 2 to 4 likely alternatives. For each zone set actualRatio to the percent of the food on the plate that this zone covers (all zones together should add up to about 100), and targetRatio to the ideal percent for a balanced plate (veggies 50, protein 25, carbs 25). Write both as whole percent numbers from 0 to 100 (35, never 0.35). ${languagePrompt} Give a portion score from 0 to 10 and friendly feedback.`,
               },
             ],
           },
@@ -327,7 +339,10 @@ export async function analyzeMeal(
           };
 
     const clamp = (n: number) => Math.min(100, Math.max(0, n));
-    const zones: PlateZone[] = (Array.isArray(raw.zones) ? raw.zones : []).flatMap((zone) => {
+    const actualRatios = toPercentages(raw.zones.map((z) => z.actualRatio));
+    const targetRatios = toPercentages(raw.zones.map((z) => z.targetRatio));
+    const rawZones = raw.zones.map((z, i) => ({ ...z, actualRatio: actualRatios[i], targetRatio: targetRatios[i] }));
+    const zones: PlateZone[] = rawZones.flatMap((zone) => {
       // Gemini returns 0-1000 coordinates; convert to percent of the full image.
       const polygon = (zone.polygon ?? [])
         .filter((pt) => Number.isFinite(pt?.x) && Number.isFinite(pt?.y))
