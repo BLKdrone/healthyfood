@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, Circle } from 'lucide-react';
+import { HowToGuide } from '@/components/guide/HowToGuide';
 import { Card } from '@/components/ui/Card';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
 import { Mascot } from '@/components/mascot/Mascot';
@@ -25,6 +26,7 @@ export default function WelcomePage() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [isRequested, setIsRequested] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
 
   // Only for new patients: others go to login, or straight into the app
   useEffect(() => {
@@ -62,12 +64,20 @@ export default function WelcomePage() {
     } else if (plan === 'subscription') {
       setIsRequested(true);
     } else {
-      router.replace('/');
+      setShowGuide(true);
     }
   };
 
   if (!isReady) {
     return <div className="max-w-md mx-auto h-72 rounded-3xl bg-stone-100 animate-pulse" />;
+  }
+
+  if (showGuide) {
+    return (
+      <Card variant="white" className="max-w-md mx-auto p-5 sm:p-7">
+        <HowToGuide onDone={() => router.replace('/')} doneLabel={t.welcome.start} />
+      </Card>
+    );
   }
 
   if (isRequested) {
@@ -78,8 +88,8 @@ export default function WelcomePage() {
         </div>
         <h1 className="text-2xl font-black text-stone-900">{t.welcome.requestedTitle}</h1>
         <p className="text-base text-stone-700">{t.welcome.requestedDesc}</p>
-        <button type="button" onClick={() => router.replace('/')} className={`w-full ${primaryButton}`}>
-          {t.welcome.start}
+        <button type="button" onClick={() => setShowGuide(true)} className={`w-full ${primaryButton}`}>
+          {t.welcome.next}
         </button>
       </Card>
     );

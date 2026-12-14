@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { motion } from 'framer-motion';
+import { useTranslation } from '@/lib/i18n/LanguageContext';
 
 export interface ProgressBarProps {
   label?: string;
@@ -26,26 +27,27 @@ export function ProgressBar({
   showValues = true,
   className = '',
 }: ProgressBarProps) {
+  const { t } = useTranslation();
   const percentage = Math.min(Math.max((current / (max || 1)) * 100, 0), 100);
   const rawRatio = current / (max || 1);
 
   // Auto color logic: green (optimal <75%), yellow (caution 75-99%), red (alert >=100%)
   let barColorClass = 'bg-emerald-400';
-  let badgeText = 'Optimal';
+  let badgeText = t.common.levelSafe;
   let badgeColorClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
 
   if (autoStatusColor) {
     if (rawRatio >= 1.0) {
       barColorClass = 'bg-rose-500';
-      badgeText = 'Limit Hit';
+      badgeText = t.common.levelOver;
       badgeColorClass = 'bg-rose-50 text-rose-700 border-rose-200';
     } else if (rawRatio >= 0.75) {
       barColorClass = 'bg-amber-400';
-      badgeText = 'Nearing';
+      badgeText = t.common.levelNear;
       badgeColorClass = 'bg-amber-50 text-amber-800 border-amber-200';
     } else {
       barColorClass = 'bg-emerald-400';
-      badgeText = 'Safe';
+      badgeText = t.common.levelSafe;
       badgeColorClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
     }
   } else if (color) {
@@ -75,7 +77,7 @@ export function ProgressBar({
             {label && <span className="font-semibold text-stone-800">{label}</span>}
             {autoStatusColor && (
               <span
-                className={`text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full border ${badgeColorClass}`}
+                className={`text-xs font-bold px-2 py-0.5 rounded-full border ${badgeColorClass}`}
               >
                 {badgeText}
               </span>

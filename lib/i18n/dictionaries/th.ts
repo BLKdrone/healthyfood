@@ -2,6 +2,9 @@ import type { TranslationDictionary } from '../types';
 
 export const thDictionary: TranslationDictionary = {
   common: {
+    levelSafe: 'ปกติ',
+    levelNear: 'ใกล้ถึงลิมิต',
+    levelOver: 'ถึงลิมิตแล้ว',
     loading: 'กำลังโหลด...',
     save: 'บันทึก',
     cancel: 'ยกเลิก',
@@ -28,6 +31,9 @@ export const thDictionary: TranslationDictionary = {
     brandTagline: 'เพื่อนคู่คิดคุมสัดส่วนอาหารของคุณ',
   },
   home: {
+    mealCountOne: '1 มื้อ',
+    mealCountMany: '{count} มื้อ',
+    mealIdea: 'ไอเดียสำหรับ{meal}',
     greetingPrefix: 'สวัสดี,',
     palReady: 'น้อง Pal พร้อมช่วยบันทึกมื้ออาหารวันนี้แล้ว!',
     streakPill: 'วันต่อเนื่อง',
@@ -267,6 +273,17 @@ export const thDictionary: TranslationDictionary = {
     tooMany: 'ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่',
     generic: 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง',
     checkEmail: 'กรุณาตรวจสอบอีเมลและเปิดลิงก์ที่เราส่งให้ แล้วกลับมาเข้าสู่ระบบที่นี่ หากมีบัญชีอยู่แล้ว เข้าสู่ระบบได้เลย',
+  },
+  guide: {
+    link: 'วิธีใช้งาน',
+    step: 'ขั้นตอนที่ {step} จาก {total}',
+    skip: 'ข้าม',
+    photoTitle: 'ถ่ายรูปอาหาร',
+    photoText: 'ก่อนทาน ถ่ายรูปมื้ออาหารของคุณ',
+    checkTitle: 'ตรวจสอบแล้วบันทึก',
+    checkText: 'ดูว่าชื่ออาหารถูกต้องไหม ถ้าไม่ถูกให้แก้ไข แล้วกดบันทึก',
+    ateTitle: 'บันทึกว่าทานไปเท่าไร',
+    ateText: 'ทานเสร็จแล้วกลับมาบอกเรา แคลอรี่จะถูกนับหลังจากนั้น',
   },
   welcome: {
     step: 'ขั้นตอนที่ {step} จาก 3',

@@ -55,6 +55,14 @@ function formatDisplayDate(date: Date, lang: string): string {
   return `${date.getDate()} ${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`;
 }
 
+/** Same hours as the Next Meal page */
+function getNextMainMeal(): 'breakfast' | 'lunch' | 'dinner' {
+  const hour = new Date().getHours();
+  if (hour >= 4 && hour < 11) return 'breakfast';
+  if (hour >= 11 && hour < 15) return 'lunch';
+  return 'dinner';
+}
+
 function HomePageContent() {
   const { t, language } = useTranslation();
   const trackedNutrients = useTrackedNutrients();
@@ -433,7 +441,7 @@ function HomePageContent() {
                 </span>
               </div>
               <span className="text-xs font-bold text-emerald-700 bg-emerald-100/70 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                {displayedMeals.length > 0 ? `${displayedMeals.length} ${t.home.mealTimelineTitle}` : t.home.noMealsTitle}
+                {displayedMeals.length > 0 ? (displayedMeals.length === 1 ? t.home.mealCountOne : t.home.mealCountMany).replace('{count}', String(displayedMeals.length)) : t.home.noMealsTitle}
               </span>
             </div>
 
@@ -705,7 +713,7 @@ function HomePageContent() {
               </div>
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                  {language === 'th' ? 'มื้อเย็นวันนี้' : 'Evening Dinner Suggestion'}
+                  {t.home.mealIdea.replace('{meal}', t.camera.meals[getNextMainMeal()].toLowerCase())}
                 </span>
                 <h4 className="text-base font-bold text-emerald-950">
                   {t.nextMeal.title}

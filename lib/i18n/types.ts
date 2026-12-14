@@ -14,6 +14,9 @@ export const AVAILABLE_LANGUAGES: LanguageOption[] = [
 
 export interface TranslationDictionary {
   common: {
+    levelSafe: string;
+    levelNear: string;
+    levelOver: string;
     loading: string;
     save: string;
     cancel: string;
@@ -40,6 +43,9 @@ export interface TranslationDictionary {
     brandTagline: string;
   };
   home: {
+    mealCountOne: string;
+    mealCountMany: string;
+    mealIdea: string;
     greetingPrefix: string;
     palReady: string;
     streakPill: string;
@@ -275,6 +281,17 @@ export interface TranslationDictionary {
     tooMany: string;
     generic: string;
     checkEmail: string;
+  };
+  guide: {
+    link: string;
+    step: string;
+    skip: string;
+    photoTitle: string;
+    photoText: string;
+    checkTitle: string;
+    checkText: string;
+    ateTitle: string;
+    ateText: string;
   };
   welcome: {
     step: string;

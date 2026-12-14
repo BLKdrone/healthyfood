@@ -15,10 +15,14 @@ import { useTranslation } from '@/lib/i18n/LanguageContext';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
 import { TRACKED_NUTRIENTS, normalizeTrackedKeys } from '@/lib/nutrition/nutrients';
 import { useNutrientLimits } from '@/lib/nutrition/useNutrientLimits';
+import { HowToGuide } from '@/components/guide/HowToGuide';
+import { ResponsiveSheet } from '@/components/ui/ResponsiveSheet';
 import { NutritionSummary } from '@/components/summary/NutritionSummary';
 import { TrackedNutrientsCard } from '@/components/nutrition/TrackedNutrientsCard';
 import {
   AlertCircle,
+  ChevronRight,
+  HelpCircle,
   LogOut,
   Flame,
   Award,
@@ -50,6 +54,7 @@ export default function LoginPage() {
   const [meals, setMeals] = useState<Meal[]>([]);
   const [streakInfo, setStreakInfo] = useState<StreakInfo | null>(null);
   const [isStreakModalOpen, setIsStreakModalOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
 
   // Profile edit state
   const [isEditingName, setIsEditingName] = useState(false);
@@ -195,6 +200,20 @@ export default function LoginPage() {
         </span>
         <LanguageSwitcher />
       </div>
+
+      {/* Opens the same picture guide new users see after sign-up */}
+      <button
+        type="button"
+        onClick={() => setIsGuideOpen(true)}
+        className="w-full flex items-center gap-3 min-h-[52px] px-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border-2 border-emerald-200 text-left transition-colors cursor-pointer"
+      >
+        <HelpCircle className="w-6 h-6 text-emerald-700 shrink-0" />
+        <span className="flex-1 text-base font-bold text-emerald-950">{t.guide.link}</span>
+        <ChevronRight className="w-5 h-5 text-emerald-700 shrink-0" />
+      </button>
+      <ResponsiveSheet isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} title={t.guide.link} className="max-w-md">
+        <HowToGuide onDone={() => setIsGuideOpen(false)} doneLabel={t.common.close} canSkip={false} />
+      </ResponsiveSheet>
 
       {/* Header Profile Card */}
       {profile && (

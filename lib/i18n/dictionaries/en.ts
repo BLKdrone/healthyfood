@@ -2,6 +2,9 @@ import type { TranslationDictionary } from '../types';
 
 export const enDictionary: TranslationDictionary = {
   common: {
+    levelSafe: 'OK',
+    levelNear: 'Almost at limit',
+    levelOver: 'Limit reached',
     loading: 'Loading...',
     save: 'Save',
     cancel: 'Cancel',
@@ -28,6 +31,9 @@ export const enDictionary: TranslationDictionary = {
     brandTagline: 'Your portion-control buddy',
   },
   home: {
+    mealCountOne: '1 meal',
+    mealCountMany: '{count} meals',
+    mealIdea: 'Idea for {meal}',
     greetingPrefix: 'Hi,',
     palReady: "Pal is ready to track today's meals!",
     streakPill: 'Day Streak',
@@ -267,6 +273,17 @@ export const enDictionary: TranslationDictionary = {
     tooMany: 'Too many tries. Please wait a few minutes and try again.',
     generic: 'Something went wrong. Please try again.',
     checkEmail: 'Please check your email and open the link we sent. Then log in here. If you already have an account, just log in.',
+  },
+  guide: {
+    link: 'How to use',
+    step: 'Step {step} of {total}',
+    skip: 'Skip',
+    photoTitle: 'Take a photo',
+    photoText: 'Before you eat, take a photo of your meal.',
+    checkTitle: 'Check and save',
+    checkText: 'See if the food is right. Change it if not, then save.',
+    ateTitle: 'Record how much you ate',
+    ateText: 'After eating, come back and tell us. Only then are your calories counted.',
   },
   welcome: {
     step: 'Step {step} of 3',
